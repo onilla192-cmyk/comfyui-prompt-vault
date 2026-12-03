@@ -1,0 +1,2447 @@
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
+import {
+  ArrowUpDown,
+  Check,
+  CheckSquare,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Download,
+  FileText,
+  Film,
+  Folder as FolderIcon,
+  FolderInput,
+  FolderOpen,
+  FolderPlus,
+  Grid2x2,
+  ImagePlus,
+  Layers,
+  List,
+  MoreHorizontal,
+  PanelLeft,
+  Pencil,
+  Plus,
+  Search,
+  Star,
+  Tag,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
+import { useVault } from "@/lib/vault/store";
+import type { Folder, Preset, PresetTag, Thumbnail } from "@/lib/vault/types";
+
+type SortMode = "starred" | "newest" | "oldest" | "title-asc" | "title-desc";
+
+function copyPromptText(text: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText) {
+    return navigator.clipboard.writeText(text).then(
+      () => true,
+      () => copyPromptTextFallback(text),
+    );
+  }
+  return Promise.resolve(copyPromptTextFallback(text));
+}
+
+function copyPromptTextFallback(text: string): boolean {
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.top = "0";
+  area.style.left = "0";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.focus();
+  area.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  area.remove();
+  return ok;
+}
+
+function formatShortDate(timestamp: number): string {
+  try {
+    const date = new Date(timestamp);
+    return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  } catch {
+    return "";
+  }
+}
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function buildFolderAncestors(folderId: string | null, folderMap: Map<string, Folder>): Folder[] {
+  const trail: Folder[] = [];
+  const seen = new Set<string>();
+  let cursor = folderId;
+  while (cursor && !seen.has(cursor)) {
+    seen.add(cursor);
+    const folder = folderMap.get(cursor);
+    if (!folder) break;
+    trail.unshift(folder);
+    cursor = folder.parentId ?? null;
+  }
+  return trail;
+}
+
+function buildFlattenedFolders(
+  folders: Folder[],
+  parentId: string | null = null,
+  depth = 0,
+  visited = new Set<string>(),
+): Array<{ folder: Folder; depth: number; pathLabel: string }> {
+  const children = folders
+    .filter((f) => (f.parentId || null) === parentId)
+    .slice()
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const result: Array<{ folder: Folder; depth: number; pathLabel: string }> = [];
+  for (const child of children) {
+    if (visited.has(child.id)) continue;
+    visited.add(child.id);
+    const prefix = depth > 0 ? `${"— ".repeat(depth)}` : "";
+    result.push({ folder: child, depth, pathLabel: `${prefix}${child.name}` });
+    result.push(...buildFlattenedFolders(folders, child.id, depth + 1, visited));
+  }
+  return result;
+}
+
+export function PresetsWorkspace({
+  folderId,
+  setFolderId,
+}: {
+  folderId: string | null;
+  setFolderId: (id: string | null) => void;
+}) {
+  const folders = useVault((s) => s.folders);
+  const presets = useVault((s) => s.presets);
+  const isListLayout = useVault((s) => !!s.layouts[folderId ?? "presets"]);
+  const toggleLayout = useVault((s) => s.toggleLayout);
+  const starredOnly = useVault((s) => s.starredOnly);
+  const toggleStarredOnly = useVault((s) => s.toggleStarredOnly);
+  const selectMode = useVault((s) => s.selectMode);
+  const toggleSelect = useVault((s) => s.toggleSelect);
+  const selected = useVault((s) => s.selected);
+  const toggleSelected = useVault((s) => s.toggleSelected);
+  const setSelected = useVault((s) => s.setSelected);
+  const setScreen = useVault((s) => s.setScreen);
+  const updatePreset = useVault((s) => s.updatePreset);
+  const deletePreset = useVault((s) => s.deletePreset);
+  const deleteSelectedPresets = useVault((s) => s.deleteSelectedPresets);
+  const moveSelected = useVault((s) => s.moveSelected);
+  const deleteFolder = useVault((s) => s.deleteFolder);
+  const exportPresets = useVault((s) => s.exportPresets);
+  const importPresets = useVault((s) => s.importPresets);
+  const savePresetDraft = useVault((s) => s.savePresetDraft);
+  const toast = useVault((s) => s.toast);
+
+  const [browseAll, setBrowseAll] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortMode, setSortMode] = useState<SortMode>("starred");
+  const [mobileFoldersOpen, setMobileFoldersOpen] = useState(false);
+  const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const [editorState, setEditorState] = useState<{ mode: "new" } | { mode: "edit"; preset: Preset } | null>(null);
+  const [folderDialog, setFolderDialog] = useState<
+    { mode: "new"; parentId: string | null } | { mode: "edit"; folder: Folder } | null
+  >(null);
+  const [moveDialog, setMoveDialog] = useState<{ ids: string[]; label: string } | null>(null);
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    body: string;
+    confirmLabel: string;
+    onConfirm: () => void;
+  } | null>(null);
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const importPresetsRef = useRef<HTMLInputElement>(null);
+  const importFolderRef = useRef<HTMLInputElement>(null);
+  const copiedTimerRef = useRef<number | null>(null);
+
+  const pageId = folderId ?? "presets";
+  const folderMap = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders]);
+  const currentFolder = folderId ? (folderMap.get(folderId) ?? null) : null;
+  const breadcrumbs = useMemo(
+    () => (browseAll ? [] : buildFolderAncestors(folderId, folderMap)),
+    [browseAll, folderId, folderMap],
+  );
+
+  // Compute direct and recursive counts per folder
+  const folderStats = useMemo(() => {
+    const directPresets = new Map<string, number>();
+    const childFolders = new Map<string | null, Folder[]>();
+    for (const f of folders) {
+      const parent = f.parentId || null;
+      const list = childFolders.get(parent) ?? [];
+      list.push(f);
+      childFolders.set(parent, list);
+    }
+    for (const p of presets) {
+      if (p.folderId) {
+        directPresets.set(p.folderId, (directPresets.get(p.folderId) ?? 0) + 1);
+      }
+    }
+    const recursivePresets = new Map<string, number>();
+    const computeRecursive = (id: string, stack = new Set<string>()): number => {
+      if (recursivePresets.has(id)) return recursivePresets.get(id)!;
+      if (stack.has(id)) return 0;
+      stack.add(id);
+      let count = directPresets.get(id) ?? 0;
+      for (const child of childFolders.get(id) ?? []) {
+        count += computeRecursive(child.id, stack);
+      }
+      recursivePresets.set(id, count);
+      return count;
+    };
+    for (const f of folders) computeRecursive(f.id);
+    return { directPresets, recursivePresets, childFolders };
+  }, [folders, presets]);
+
+  const rootPresetCount = useMemo(() => presets.filter((p) => !p.folderId).length, [presets]);
+  const totalStarredCount = useMemo(() => presets.filter((p) => !!p.starred).length, [presets]);
+
+  // Expand ancestor folders automatically when navigating into a nested folder
+  useEffect(() => {
+    if (!folderId) return;
+    const trail = buildFolderAncestors(folderId, folderMap);
+    if (trail.length > 1) {
+      setExpandedFolders((prev) => {
+        const next = { ...prev };
+        for (const ancestor of trail.slice(0, -1)) {
+          next[ancestor.id] = true;
+        }
+        return next;
+      });
+    }
+  }, [folderId, folderMap]);
+
+  // Keyboard shortcut: "/" to focus search
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) {
+        return;
+      }
+      event.preventDefault();
+      searchInputRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current) window.clearTimeout(copiedTimerRef.current);
+    };
+  }, []);
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+
+  const visibleFolders = useMemo(() => {
+    if (browseAll) return [];
+    const list = folders
+      .filter((f) => (f.parentId || null) === folderId)
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name));
+    if (!normalizedQuery) return list;
+    return list.filter((f) => f.name.toLowerCase().includes(normalizedQuery));
+  }, [browseAll, folders, folderId, normalizedQuery]);
+
+  const scopedPresets = useMemo(() => {
+    if (browseAll) return presets;
+    return presets.filter((preset) => (preset.folderId || null) === folderId);
+  }, [browseAll, presets, folderId]);
+
+  const visiblePresets = useMemo(() => {
+    const filtered = scopedPresets
+      .filter((preset) => !starredOnly || preset.starred)
+      .filter((preset) => {
+        if (!normalizedQuery) return true;
+        if (preset.title.toLowerCase().includes(normalizedQuery)) return true;
+        if (preset.prompt.toLowerCase().includes(normalizedQuery)) return true;
+        if (preset.tags?.some((tag) => tag.name.toLowerCase().includes(normalizedQuery) || tag.info.toLowerCase().includes(normalizedQuery))) {
+          return true;
+        }
+        const folderName = preset.folderId ? folderMap.get(preset.folderId)?.name : "";
+        if (folderName && folderName.toLowerCase().includes(normalizedQuery)) return true;
+        return false;
+      });
+
+    return filtered.slice().sort((a, b) => {
+      if (sortMode === "starred") {
+        return Number(!!b.starred) - Number(!!a.starred) || a.createdAt - b.createdAt;
+      }
+      if (sortMode === "newest") return b.createdAt - a.createdAt;
+      if (sortMode === "oldest") return a.createdAt - b.createdAt;
+      if (sortMode === "title-asc") return a.title.localeCompare(b.title);
+      return b.title.localeCompare(a.title);
+    });
+  }, [scopedPresets, starredOnly, normalizedQuery, folderMap, sortMode]);
+
+  const visiblePresetIds = useMemo(() => visiblePresets.map((p) => p.id), [visiblePresets]);
+  const allVisibleSelected = visiblePresetIds.length > 0 && visiblePresetIds.every((id) => selected.includes(id));
+  const selectedInViewCount = useMemo(
+    () => selected.filter((id) => visiblePresetIds.includes(id)).length,
+    [selected, visiblePresetIds],
+  );
+  const scopedStarredCount = useMemo(() => scopedPresets.filter((p) => !!p.starred).length, [scopedPresets]);
+
+  function openFolder(id: string | null, allMode = false) {
+    setBrowseAll(allMode);
+    setFolderId(id);
+    setMobileFoldersOpen(false);
+  }
+
+  function handleCopyPreset(preset: Preset, event?: MouseEvent) {
+    event?.stopPropagation();
+    void copyPromptText(preset.prompt).then((ok) => {
+      if (!ok) {
+        toast("Could not copy the prompt.", true);
+        return;
+      }
+      setCopiedId(preset.id);
+      if (copiedTimerRef.current) window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => setCopiedId(null), 1500);
+      toast(`Copied "${preset.title}".`);
+    });
+  }
+
+  function handleDuplicatePreset(preset: Preset) {
+    let candidate = `${preset.title} copy`;
+    let n = 2;
+    const existingTitles = new Set(presets.map((p) => p.title.toLowerCase()));
+    while (existingTitles.has(candidate.toLowerCase())) {
+      candidate = `${preset.title} copy ${n}`;
+      n += 1;
+    }
+    void savePresetDraft({
+      title: candidate,
+      prompt: preset.prompt,
+      folderId: preset.folderId ?? null,
+      thumbnail: preset.thumbnail ?? null,
+      starred: preset.starred,
+      tags: preset.tags,
+    }).catch((reason: unknown) => {
+      toast(reason instanceof Error ? reason.message : "Could not duplicate preset.", true);
+    });
+  }
+
+  function requestDeletePreset(preset: Preset) {
+    setConfirmState({
+      title: `Delete "${preset.title}"?`,
+      body: "This preset and its thumbnail will be permanently removed from your vault.",
+      confirmLabel: "Delete preset",
+      onConfirm: () => {
+        setConfirmState(null);
+        void deletePreset(preset.id);
+      },
+    });
+  }
+
+  function requestDeleteFolder(folder: Folder) {
+    const count = folderStats.recursivePresets.get(folder.id) ?? 0;
+    setConfirmState({
+      title: `Delete folder "${folder.name}"?`,
+      body:
+        count > 0
+          ? `The folder will be removed, and its ${count} preset${count === 1 ? "" : "s"} and any subfolders will safely move up one level.`
+          : "This empty folder will be removed. Any subfolders inside it will move up one level.",
+      confirmLabel: "Delete folder",
+      onConfirm: () => {
+        setConfirmState(null);
+        void deleteFolder(folder.id).then(() => {
+          if (folderId === folder.id) {
+            setFolderId(folder.parentId ?? null);
+          }
+        });
+      },
+    });
+  }
+
+  function requestDeleteSelected() {
+    if (!selected.length) return;
+    setConfirmState({
+      title: `Delete ${selected.length} preset${selected.length === 1 ? "" : "s"}?`,
+      body: "The selected presets will be permanently removed from your vault.",
+      confirmLabel: `Delete ${selected.length}`,
+      onConfirm: () => {
+        setConfirmState(null);
+        void deleteSelectedPresets();
+      },
+    });
+  }
+
+  async function handleBatchStar(star: boolean) {
+    if (!selected.length) return;
+    await Promise.all(selected.map((id) => updatePreset(id, { starred: star })));
+    toast(star ? `Starred ${selected.length} preset${selected.length === 1 ? "" : "s"}.` : `Removed star from ${selected.length} preset${selected.length === 1 ? "" : "s"}.`);
+  }
+
+  async function handleMovePresets(ids: string[], destinationId: string | null) {
+    if (selectMode && ids.length === selected.length && ids.every((id) => selected.includes(id))) {
+      await moveSelected(destinationId);
+    } else {
+      await Promise.all(ids.map((id) => updatePreset(id, { folderId: destinationId ?? undefined })));
+      toast(ids.length === 1 ? "Preset moved." : `${ids.length} presets moved.`);
+    }
+  }
+
+  const hasActiveFilters = Boolean(normalizedQuery || starredOnly);
+  const workspaceTitle = browseAll
+    ? "All presets"
+    : currentFolder
+      ? currentFolder.name
+      : "Main presets";
+
+  const sidebarContent = (
+    <div className="flex h-full flex-col">
+      {/* Library Scope Views */}
+      <div className="p-3">
+        <p className="px-2.5 pb-1.5 text-[11px] font-medium tracking-wide text-[#8e8e93]">
+          Views
+        </p>
+        <nav className="space-y-0.5" aria-label="Preset views">
+          <button
+            type="button"
+            onClick={() => {
+              if (starredOnly) toggleStarredOnly();
+              openFolder(null, false);
+            }}
+            className={`flex h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-[13px] font-medium transition-colors ${
+              !browseAll && folderId === null && !starredOnly
+                ? "bg-[#0a84ff]/15 text-[#f5f5f7] ring-1 ring-inset ring-[#0a84ff]/40"
+                : "text-[#c7c7cc] hover:bg-white/[0.05] hover:text-[#f5f5f7]"
+            }`}
+          >
+            <span className="flex min-w-0 items-center gap-2.5">
+              <Layers className={`size-4 shrink-0 ${!browseAll && folderId === null && !starredOnly ? "text-[#0a84ff]" : "text-[#8e8e93]"}`} />
+              <span className="truncate">Main presets</span>
+            </span>
+            <span className="text-xs tabular-nums text-[#8e8e93]">{rootPresetCount}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (starredOnly) toggleStarredOnly();
+              openFolder(null, true);
+            }}
+            className={`flex h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-[13px] font-medium transition-colors ${
+              browseAll && !starredOnly
+                ? "bg-[#0a84ff]/15 text-[#f5f5f7] ring-1 ring-inset ring-[#0a84ff]/40"
+                : "text-[#c7c7cc] hover:bg-white/[0.05] hover:text-[#f5f5f7]"
+            }`}
+          >
+            <span className="flex min-w-0 items-center gap-2.5">
+              <Grid2x2 className={`size-4 shrink-0 ${browseAll && !starredOnly ? "text-[#0a84ff]" : "text-[#8e8e93]"}`} />
+              <span className="truncate">All folders</span>
+            </span>
+            <span className="text-xs tabular-nums text-[#8e8e93]">{presets.length}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (!starredOnly) toggleStarredOnly();
+              setBrowseAll(true);
+              setFolderId(null);
+              setMobileFoldersOpen(false);
+            }}
+            className={`flex h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-[13px] font-medium transition-colors ${
+              starredOnly && browseAll
+                ? "bg-[#f5c542]/14 text-[#f5f5f7] ring-1 ring-inset ring-[#f5c542]/40"
+                : "text-[#c7c7cc] hover:bg-white/[0.05] hover:text-[#f5f5f7]"
+            }`}
+          >
+            <span className="flex min-w-0 items-center gap-2.5">
+              <Star
+                className={`size-4 shrink-0 ${starredOnly && browseAll ? "fill-[#f5c542] text-[#f5c542]" : "text-[#8e8e93]"}`}
+              />
+              <span className="truncate">Starred</span>
+            </span>
+            <span className="text-xs tabular-nums text-[#8e8e93]">{totalStarredCount}</span>
+          </button>
+        </nav>
+      </div>
+
+      {/* Folder Tree */}
+      <div className="flex min-h-0 flex-1 flex-col border-t border-white/[0.08] px-3 pt-3 pb-2">
+        <div className="mb-1.5 flex items-center justify-between px-2.5">
+          <p className="text-[11px] font-medium tracking-wide text-[#8e8e93]">
+            Folders{folders.length ? ` · ${folders.length}` : ""}
+          </p>
+          <button
+            type="button"
+            onClick={() => setFolderDialog({ mode: "new", parentId: browseAll ? null : folderId })}
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-[#0a84ff] transition-colors hover:bg-[#0a84ff]/12"
+            title="Create new folder"
+          >
+            <Plus className="size-3.5" />
+            <span>New</span>
+          </button>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+          {folders.length === 0 ? (
+            <div className="mx-1 mt-1 rounded-xl border border-dashed border-white/[0.1] bg-white/[0.015] p-3 text-left">
+              <p className="text-xs leading-relaxed text-[#98989f]">
+                Organize workflows, LoRAs, and prompt styles into nested folders.
+              </p>
+              <button
+                type="button"
+                onClick={() => setFolderDialog({ mode: "new", parentId: null })}
+                className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-[#0a84ff] hover:text-[#409cff]"
+              >
+                <FolderPlus className="size-3.5" />
+                <span>Create first folder</span>
+              </button>
+            </div>
+          ) : (
+            <FolderTreeList
+              parentId={null}
+              depth={0}
+              activeFolderId={browseAll ? null : folderId}
+              childFoldersMap={folderStats.childFolders}
+              recursiveCounts={folderStats.recursivePresets}
+              expanded={expandedFolders}
+              onToggleExpand={(id) => setExpandedFolders((prev) => ({ ...prev, [id]: !prev[id] }))}
+              onSelect={(id) => openFolder(id, false)}
+              onNewSubfolder={(id) => setFolderDialog({ mode: "new", parentId: id })}
+              onRename={(folder) => setFolderDialog({ mode: "edit", folder })}
+              onExport={(folder) => exportPresets(folder)}
+              onDelete={requestDeleteFolder}
+            />
+          )}
+        </div>
+      </div>
+
+      {/* Backup & Transfer Section */}
+      <div className="border-t border-white/[0.08] p-3">
+        <p className="px-2.5 pb-1.5 text-[11px] font-medium tracking-wide text-[#8e8e93]">
+          Transfer
+        </p>
+        <div className="space-y-0.5">
+          <button
+            type="button"
+            onClick={() => importPresetsRef.current?.click()}
+            className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-xs font-medium text-[#c7c7cc] transition-colors hover:bg-white/[0.05] hover:text-[#f5f5f7]"
+          >
+            <Upload className="size-3.5 shrink-0 text-[#8e8e93]" />
+            <span className="truncate">Import presets JSON</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => importFolderRef.current?.click()}
+            className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-xs font-medium text-[#c7c7cc] transition-colors hover:bg-white/[0.05] hover:text-[#f5f5f7]"
+          >
+            <FolderInput className="size-3.5 shrink-0 text-[#8e8e93]" />
+            <span className="truncate">Import folder JSON</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => exportPresets()}
+            className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-xs font-medium text-[#c7c7cc] transition-colors hover:bg-white/[0.05] hover:text-[#f5f5f7]"
+          >
+            <Download className="size-3.5 shrink-0 text-[#8e8e93]" />
+            <span className="truncate">Export all presets</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="presets-studio mt-4 flex min-h-[calc(100dvh-116px)] w-full flex-col overflow-hidden rounded-2xl border border-white/[0.09] bg-[#18181a] lg:flex-row">
+      {/* Desktop Sidebar */}
+      <aside
+        aria-label="Preset folders and views"
+        className="hidden w-[264px] shrink-0 border-r border-white/[0.08] bg-[#1c1c1e] lg:flex lg:flex-col"
+      >
+        {sidebarContent}
+      </aside>
+
+      {/* Mobile Folder Drawer */}
+      {mobileFoldersOpen ? (
+        <div
+          className="fixed inset-0 z-40 flex bg-black/65 backdrop-blur-xs lg:hidden"
+          onClick={() => setMobileFoldersOpen(false)}
+        >
+          <aside
+            aria-label="Preset folders and views"
+            className="flex h-full w-[min(290px,84vw)] flex-col border-r border-white/[0.1] bg-[#1c1c1e] shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
+              <span className="text-sm font-semibold text-[#f5f5f7]">Preset folders</span>
+              <button
+                type="button"
+                aria-label="Close folders"
+                onClick={() => setMobileFoldersOpen(false)}
+                className="grid size-8 place-items-center rounded-lg text-[#98989f] hover:bg-white/[0.06] hover:text-[#f5f5f7]"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto">{sidebarContent}</div>
+          </aside>
+        </div>
+      ) : null}
+
+      {/* Main Content Canvas */}
+      <div className="flex min-w-0 flex-1 flex-col bg-[#18181a]">
+        {/* Top Context Header: Breadcrumbs + Title + Primary CTAs */}
+        <div className="border-b border-white/[0.08] bg-[#1c1c1e]/60 px-5 py-4 sm:px-6">
+          {/* Breadcrumb Trail & Mobile Drawer Trigger */}
+          <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs text-[#98989f]">
+            <button
+              type="button"
+              onClick={() => setMobileFoldersOpen(true)}
+              className="mr-1.5 inline-flex h-7 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#242426] px-2.5 text-xs font-medium text-[#f5f5f7] hover:bg-[#2c2c2e] lg:hidden"
+            >
+              <PanelLeft className="size-3.5 text-[#0a84ff]" />
+              <span>Folders</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openFolder(null, false)}
+              className={`transition-colors hover:text-[#f5f5f7] ${!browseAll && !currentFolder ? "font-medium text-[#f5f5f7]" : ""}`}
+            >
+              Presets
+            </button>
+
+            {browseAll ? (
+              <>
+                <ChevronRight className="size-3.5 text-[#636366]" aria-hidden="true" />
+                <span className="font-medium text-[#f5f5f7]">
+                  {starredOnly ? "Starred across all folders" : "All folders"}
+                </span>
+              </>
+            ) : (
+              breadcrumbs.map((crumb, idx) => {
+                const isLast = idx === breadcrumbs.length - 1;
+                return (
+                  <span key={crumb.id} className="inline-flex items-center gap-1.5">
+                    <ChevronRight className="size-3.5 text-[#636366]" aria-hidden="true" />
+                    <button
+                      type="button"
+                      onClick={() => openFolder(crumb.id, false)}
+                      className={`max-w-[180px] truncate transition-colors hover:text-[#f5f5f7] ${isLast ? "font-medium text-[#f5f5f7]" : ""}`}
+                    >
+                      {crumb.name}
+                    </button>
+                  </span>
+                );
+              })
+            )}
+          </div>
+
+          {/* Heading + Actions Row */}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className="truncate text-xl font-semibold tracking-tight text-[#f5f5f7] sm:text-2xl">
+                  {workspaceTitle}
+                </h2>
+                {currentFolder && !browseAll ? (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setFolderDialog({ mode: "edit", folder: currentFolder })}
+                      className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-[#98989f] transition-colors hover:bg-white/[0.06] hover:text-[#f5f5f7]"
+                      title="Rename folder"
+                    >
+                      <Pencil className="size-3" />
+                      <span>Rename</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => exportPresets(currentFolder)}
+                      className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-[#98989f] transition-colors hover:bg-white/[0.06] hover:text-[#f5f5f7]"
+                      title="Export folder as JSON"
+                    >
+                      <Download className="size-3" />
+                      <span>Export</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => requestDeleteFolder(currentFolder)}
+                      className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-[#ff6961]/85 transition-colors hover:bg-[#ff453a]/12 hover:text-[#ff6961]"
+                      title="Delete folder"
+                    >
+                      <Trash2 className="size-3" />
+                      <span>Delete</span>
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Clean unboxed inline metadata */}
+              <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums text-[#8e8e93]">
+                <span>
+                  {scopedPresets.length} preset{scopedPresets.length === 1 ? "" : "s"}
+                </span>
+                {!browseAll && visibleFolders.length > 0 ? (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {visibleFolders.length} subfolder{visibleFolders.length === 1 ? "" : "s"}
+                    </span>
+                  </>
+                ) : null}
+                {scopedStarredCount > 0 ? (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{scopedStarredCount} starred</span>
+                  </>
+                ) : null}
+              </p>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setFolderDialog({ mode: "new", parentId: browseAll ? null : folderId })}
+                className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-white/[0.12] bg-[#242426] px-3.5 text-[13px] font-medium text-[#f5f5f7] transition-colors hover:border-white/[0.22] hover:bg-[#2c2c2e]"
+              >
+                <FolderPlus className="size-4 text-[#f5c542]" />
+                <span>New folder</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditorState({ mode: "new" })}
+                className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-[#0a84ff] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#2994ff]"
+              >
+                <Plus className="size-4" />
+                <span>New preset</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Control Toolbar: Search + Sort + Filter + View + Select */}
+        <div className="flex flex-wrap items-center gap-2.5 border-b border-white/[0.08] bg-[#18181a] px-5 py-3 sm:px-6">
+          {/* Search Field */}
+          <div className="relative min-w-[200px] flex-1">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#8e8e93]"
+              aria-hidden="true"
+            />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Search titles, prompts, or tags…"
+              aria-label="Search presets"
+              className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#222224] pr-8 pl-9 text-[13px] text-[#f5f5f7] placeholder:text-[#7c7c82] focus:border-[#0a84ff]/70 focus:outline-none"
+            />
+            {searchQuery ? (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => setSearchQuery("")}
+                className="absolute top-1/2 right-2 grid size-6 -translate-y-1/2 place-items-center rounded-md text-[#8e8e93] hover:bg-white/[0.08] hover:text-[#f5f5f7]"
+              >
+                <X className="size-3.5" />
+              </button>
+            ) : (
+              <kbd className="pointer-events-none absolute top-1/2 right-2.5 hidden -translate-y-1/2 rounded border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-[#7c7c82] sm:inline-block">
+                /
+              </kbd>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Sort Select */}
+            <label className="relative inline-flex items-center">
+              <ArrowUpDown
+                className="pointer-events-none absolute left-2.5 size-3.5 text-[#8e8e93]"
+                aria-hidden="true"
+              />
+              <select
+                aria-label="Sort presets"
+                value={sortMode}
+                onChange={(event) => setSortMode(event.target.value as SortMode)}
+                className="h-9 cursor-pointer appearance-none rounded-lg border border-white/[0.1] bg-[#222224] pr-7 pl-8 text-xs font-medium text-[#e5e5ea] focus:border-[#0a84ff]/70 focus:outline-none"
+              >
+                <option value="starred">Starred first</option>
+                <option value="newest">Newest first</option>
+                <option value="oldest">Oldest first</option>
+                <option value="title-asc">Title A–Z</option>
+                <option value="title-desc">Title Z–A</option>
+              </select>
+              <ChevronDown
+                className="pointer-events-none absolute right-2 size-3.5 text-[#8e8e93]"
+                aria-hidden="true"
+              />
+            </label>
+
+            {/* All / Starred Segmented Filter */}
+            <div
+              className="inline-flex h-9 items-center rounded-lg border border-white/[0.1] bg-[#222224] p-0.5"
+              role="group"
+              aria-label="Filter by starred"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  if (starredOnly) toggleStarredOnly();
+                }}
+                className={`h-full rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                  !starredOnly ? "bg-[#323236] text-[#f5f5f7]" : "text-[#98989f] hover:text-[#f5f5f7]"
+                }`}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!starredOnly) toggleStarredOnly();
+                }}
+                className={`inline-flex h-full items-center gap-1 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                  starredOnly ? "bg-[#323236] text-[#f5c542]" : "text-[#98989f] hover:text-[#f5f5f7]"
+                }`}
+              >
+                <Star className={`size-3 ${starredOnly ? "fill-[#f5c542] text-[#f5c542]" : ""}`} />
+                <span>Starred</span>
+              </button>
+            </div>
+
+            {/* Grid / List View Switcher */}
+            <div
+              className="inline-flex h-9 items-center rounded-lg border border-white/[0.1] bg-[#222224] p-0.5"
+              role="group"
+              aria-label="Layout view"
+            >
+              <button
+                type="button"
+                aria-label="Grid view"
+                aria-pressed={!isListLayout}
+                onClick={() => {
+                  if (isListLayout) toggleLayout(pageId);
+                }}
+                className={`inline-flex h-full items-center gap-1.5 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                  !isListLayout ? "bg-[#323236] text-[#f5f5f7]" : "text-[#98989f] hover:text-[#f5f5f7]"
+                }`}
+              >
+                <Grid2x2 className="size-3.5" />
+                <span className="hidden sm:inline">Grid</span>
+              </button>
+              <button
+                type="button"
+                aria-label="List view"
+                aria-pressed={isListLayout}
+                onClick={() => {
+                  if (!isListLayout) toggleLayout(pageId);
+                }}
+                className={`inline-flex h-full items-center gap-1.5 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                  isListLayout ? "bg-[#323236] text-[#f5f5f7]" : "text-[#98989f] hover:text-[#f5f5f7]"
+                }`}
+              >
+                <List className="size-3.5" />
+                <span className="hidden sm:inline">List</span>
+              </button>
+            </div>
+
+            {/* Batch Select Toggle */}
+            <button
+              type="button"
+              aria-pressed={selectMode}
+              onClick={toggleSelect}
+              className={`inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-medium transition-colors ${
+                selectMode
+                  ? "border-[#0a84ff]/60 bg-[#0a84ff]/15 text-[#f5f5f7]"
+                  : "border-white/[0.1] bg-[#222224] text-[#c7c7cc] hover:border-white/[0.2] hover:text-[#f5f5f7]"
+              }`}
+            >
+              <CheckSquare className="size-3.5" />
+              <span>{selectMode ? "Done" : "Select"}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Contextual Batch Selection Bar */}
+        {selectMode ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#0a84ff]/25 bg-[#0a84ff]/[0.08] px-5 py-2.5 sm:px-6">
+            <div className="flex items-center gap-3 text-xs">
+              <span className="font-semibold tabular-nums text-[#f5f5f7]">
+                {selectedInViewCount} of {visiblePresets.length} selected
+              </span>
+              <button
+                type="button"
+                disabled={!visiblePresetIds.length}
+                onClick={() => setSelected(allVisibleSelected ? [] : visiblePresetIds)}
+                className="font-medium text-[#409cff] hover:underline disabled:opacity-40"
+              >
+                {allVisibleSelected ? "Clear selection" : "Select all"}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={!selected.length}
+                onClick={() => void handleBatchStar(true)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#242426] px-2.5 text-xs font-medium text-[#f5f5f7] hover:bg-[#2c2c2e] disabled:opacity-40"
+              >
+                <Star className="size-3.5 text-[#f5c542]" />
+                <span>Star</span>
+              </button>
+              <button
+                type="button"
+                disabled={!selected.length}
+                onClick={() =>
+                  setMoveDialog({
+                    ids: selected,
+                    label: `${selected.length} preset${selected.length === 1 ? "" : "s"}`,
+                  })
+                }
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#242426] px-2.5 text-xs font-medium text-[#f5f5f7] hover:bg-[#2c2c2e] disabled:opacity-40"
+              >
+                <FolderInput className="size-3.5 text-[#0a84ff]" />
+                <span>Move</span>
+              </button>
+              <button
+                type="button"
+                disabled={!selected.length}
+                onClick={requestDeleteSelected}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#ff453a]/35 bg-[#ff453a]/12 px-2.5 text-xs font-medium text-[#ff6961] hover:bg-[#ff453a]/20 disabled:opacity-40"
+              >
+                <Trash2 className="size-3.5" />
+                <span>Delete</span>
+              </button>
+              <button
+                type="button"
+                onClick={toggleSelect}
+                className="inline-flex h-8 items-center rounded-lg px-2.5 text-xs font-medium text-[#98989f] hover:bg-white/[0.06] hover:text-[#f5f5f7]"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {/* Main Scrollable Content Area */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
+          {/* Subfolders Section */}
+          {visibleFolders.length > 0 ? (
+            <section aria-label="Subfolders" className="mb-7">
+              <div className="mb-3 flex items-center justify-between">
+                <h3 className="text-xs font-semibold tracking-wide text-[#98989f]">
+                  Folders <span className="font-normal tabular-nums text-[#7c7c82]">· {visibleFolders.length}</span>
+                </h3>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+                {visibleFolders.map((folder) => (
+                  <SubfolderTile
+                    key={folder.id}
+                    folder={folder}
+                    presetCount={folderStats.recursivePresets.get(folder.id) ?? 0}
+                    subfolderCount={(folderStats.childFolders.get(folder.id) ?? []).length}
+                    onOpen={() => openFolder(folder.id, false)}
+                    onNewSubfolder={() => setFolderDialog({ mode: "new", parentId: folder.id })}
+                    onRename={() => setFolderDialog({ mode: "edit", folder })}
+                    onExport={() => exportPresets(folder)}
+                    onDelete={() => requestDeleteFolder(folder)}
+                  />
+                ))}
+              </div>
+            </section>
+          ) : null}
+
+          {/* Presets Section */}
+          {visiblePresets.length > 0 ? (
+            <section aria-label="Preset cards">
+              <div className="mb-3 flex items-center justify-between">
+                <h3 className="text-xs font-semibold tracking-wide text-[#98989f]">
+                  Presets{" "}
+                  <span className="font-normal tabular-nums text-[#7c7c82]">
+                    · {visiblePresets.length}
+                    {hasActiveFilters && scopedPresets.length !== visiblePresets.length
+                      ? ` of ${scopedPresets.length}`
+                      : ""}
+                  </span>
+                </h3>
+                {hasActiveFilters ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery("");
+                      if (starredOnly) toggleStarredOnly();
+                    }}
+                    className="text-xs font-medium text-[#0a84ff] hover:text-[#409cff]"
+                  >
+                    Reset filters
+                  </button>
+                ) : null}
+              </div>
+
+              {!isListLayout ? (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+                  {visiblePresets.map((preset) => (
+                    <PresetGridCard
+                      key={preset.id}
+                      preset={preset}
+                      folderName={browseAll && preset.folderId ? folderMap.get(preset.folderId)?.name : undefined}
+                      selectMode={selectMode}
+                      isSelected={selected.includes(preset.id)}
+                      isCopied={copiedId === preset.id}
+                      onOpen={() =>
+                        selectMode ? toggleSelected(preset.id) : setScreen({ name: "preset", id: preset.id })
+                      }
+                      onCopy={(e) => handleCopyPreset(preset, e)}
+                      onToggleStar={(e) => {
+                        e.stopPropagation();
+                        void updatePreset(preset.id, { starred: !preset.starred });
+                      }}
+                      onEdit={() => setEditorState({ mode: "edit", preset })}
+                      onDuplicate={() => handleDuplicatePreset(preset)}
+                      onMove={() => setMoveDialog({ ids: [preset.id], label: `"${preset.title}"` })}
+                      onDelete={() => requestDeletePreset(preset)}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="overflow-hidden rounded-xl border border-white/[0.09] bg-[#202022] divide-y divide-white/[0.07]">
+                  {visiblePresets.map((preset) => (
+                    <PresetListRow
+                      key={preset.id}
+                      preset={preset}
+                      folderName={browseAll && preset.folderId ? folderMap.get(preset.folderId)?.name : undefined}
+                      selectMode={selectMode}
+                      isSelected={selected.includes(preset.id)}
+                      isCopied={copiedId === preset.id}
+                      onOpen={() =>
+                        selectMode ? toggleSelected(preset.id) : setScreen({ name: "preset", id: preset.id })
+                      }
+                      onCopy={(e) => handleCopyPreset(preset, e)}
+                      onToggleStar={(e) => {
+                        e.stopPropagation();
+                        void updatePreset(preset.id, { starred: !preset.starred });
+                      }}
+                      onEdit={() => setEditorState({ mode: "edit", preset })}
+                      onDuplicate={() => handleDuplicatePreset(preset)}
+                      onMove={() => setMoveDialog({ ids: [preset.id], label: `"${preset.title}"` })}
+                      onDelete={() => requestDeletePreset(preset)}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          ) : null}
+
+          {/* Actionable Empty States */}
+          {visiblePresets.length === 0 && visibleFolders.length === 0 ? (
+            hasActiveFilters ? (
+              <div className="mx-auto my-12 flex max-w-md flex-col items-center rounded-2xl border border-white/[0.08] bg-[#1e1e20] px-6 py-10 text-center">
+                <div className="grid size-11 place-items-center rounded-xl border border-white/[0.08] bg-[#262629] text-[#98989f]">
+                  <Search className="size-5" />
+                </div>
+                <h3 className="mt-4 text-base font-semibold text-[#f5f5f7]">
+                  No presets match your filters
+                </h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-[#98989f]">
+                  {normalizedQuery
+                    ? `No presets or folders matched "${searchQuery.trim()}".`
+                    : "There are no starred presets in this location yet."}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    if (starredOnly) toggleStarredOnly();
+                  }}
+                  className="mt-5 inline-flex h-10 items-center gap-2 rounded-xl bg-[#2c2c2e] px-4 text-[13px] font-medium text-[#f5f5f7] ring-1 ring-white/[0.12] transition-colors hover:bg-[#363639]"
+                >
+                  Reset filters
+                </button>
+              </div>
+            ) : (
+              <div className="mx-auto my-12 flex max-w-lg flex-col items-center rounded-2xl border border-white/[0.08] bg-[#1e1e20] px-6 py-12 text-center">
+                <div className="grid size-12 place-items-center rounded-2xl border border-white/[0.1] bg-[#262629] text-[#0a84ff]">
+                  <Layers className="size-5" />
+                </div>
+                <h3 className="mt-4 text-lg font-semibold tracking-tight text-[#f5f5f7]">
+                  {currentFolder ? `"${currentFolder.name}" is empty` : "No presets saved yet"}
+                </h3>
+                <p className="mt-2 max-w-sm text-sm leading-relaxed text-[#98989f]">
+                  {currentFolder
+                    ? "Create a ComfyUI prompt preset here, add a subfolder, or move existing presets into this folder."
+                    : "Save reusable ComfyUI prompts with reference images, MP4 previews, and tags, or import a preset backup."}
+                </p>
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setEditorState({ mode: "new" })}
+                    className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#0a84ff] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#2994ff]"
+                  >
+                    <Plus className="size-4" />
+                    <span>New preset</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFolderDialog({ mode: "new", parentId: browseAll ? null : folderId })}
+                    className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/[0.12] bg-[#262629] px-4 text-[13px] font-medium text-[#f5f5f7] transition-colors hover:bg-[#303034]"
+                  >
+                    <FolderPlus className="size-4 text-[#f5c542]" />
+                    <span>New folder</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => importPresetsRef.current?.click()}
+                    className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/[0.1] bg-transparent px-3.5 text-[13px] font-medium text-[#c7c7cc] transition-colors hover:bg-white/[0.05] hover:text-[#f5f5f7]"
+                  >
+                    <Upload className="size-4" />
+                    <span>Import JSON</span>
+                  </button>
+                </div>
+              </div>
+            )
+          ) : null}
+        </div>
+      </div>
+
+      {/* Hidden File Inputs for Presets & Folder Import */}
+      <input
+        ref={importPresetsRef}
+        hidden
+        type="file"
+        accept="application/json,.json"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (!file) return;
+          void importPresets(file, false).catch((reason: unknown) =>
+            toast(reason instanceof Error ? reason.message : "Import failed.", true),
+          );
+        }}
+      />
+      <input
+        ref={importFolderRef}
+        hidden
+        type="file"
+        accept="application/json,.json"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (!file) return;
+          void importPresets(file, true).catch((reason: unknown) =>
+            toast(reason instanceof Error ? reason.message : "Import failed.", true),
+          );
+        }}
+      />
+
+      {/* Modals */}
+      {editorState ? (
+        <PresetEditorModal
+          preset={editorState.mode === "edit" ? editorState.preset : null}
+          defaultFolderId={browseAll ? null : folderId}
+          onClose={() => setEditorState(null)}
+        />
+      ) : null}
+
+      {folderDialog ? (
+        <FolderDialogModal
+          folder={folderDialog.mode === "edit" ? folderDialog.folder : null}
+          parentId={folderDialog.mode === "new" ? folderDialog.parentId : (folderDialog.folder.parentId ?? null)}
+          onClose={() => setFolderDialog(null)}
+          onRequestDelete={(folder) => {
+            setFolderDialog(null);
+            requestDeleteFolder(folder);
+          }}
+        />
+      ) : null}
+
+      {moveDialog ? (
+        <MovePresetsModal
+          label={moveDialog.label}
+          currentFolderId={browseAll ? null : folderId}
+          onClose={() => setMoveDialog(null)}
+          onMove={(destinationId) => {
+            const ids = moveDialog.ids;
+            setMoveDialog(null);
+            void handleMovePresets(ids, destinationId);
+          }}
+        />
+      ) : null}
+
+      {confirmState ? (
+        <StudioConfirmModal
+          title={confirmState.title}
+          body={confirmState.body}
+          confirmLabel={confirmState.confirmLabel}
+          onCancel={() => setConfirmState(null)}
+          onConfirm={confirmState.onConfirm}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Sidebar Recursive Folder Tree                                              */
+/* -------------------------------------------------------------------------- */
+
+function FolderTreeList({
+  parentId,
+  depth,
+  activeFolderId,
+  childFoldersMap,
+  recursiveCounts,
+  expanded,
+  onToggleExpand,
+  onSelect,
+  onNewSubfolder,
+  onRename,
+  onExport,
+  onDelete,
+}: {
+  parentId: string | null;
+  depth: number;
+  activeFolderId: string | null;
+  childFoldersMap: Map<string | null, Folder[]>;
+  recursiveCounts: Map<string, number>;
+  expanded: Record<string, boolean>;
+  onToggleExpand: (id: string) => void;
+  onSelect: (id: string) => void;
+  onNewSubfolder: (id: string) => void;
+  onRename: (folder: Folder) => void;
+  onExport: (folder: Folder) => void;
+  onDelete: (folder: Folder) => void;
+}) {
+  const items = (childFoldersMap.get(parentId) ?? []).slice().sort((a, b) => a.name.localeCompare(b.name));
+  if (!items.length) return null;
+
+  return (
+    <ul className="space-y-0.5" role={depth === 0 ? "tree" : "group"}>
+      {items.map((folder) => {
+        const children = childFoldersMap.get(folder.id) ?? [];
+        const hasChildren = children.length > 0;
+        const isExpanded = !!expanded[folder.id];
+        const isActive = activeFolderId === folder.id;
+        const count = recursiveCounts.get(folder.id) ?? 0;
+
+        return (
+          <li key={folder.id} role="treeitem" aria-expanded={hasChildren ? isExpanded : undefined}>
+            <FolderTreeRow
+              folder={folder}
+              depth={depth}
+              hasChildren={hasChildren}
+              isExpanded={isExpanded}
+              isActive={isActive}
+              count={count}
+              onToggleExpand={() => onToggleExpand(folder.id)}
+              onSelect={() => onSelect(folder.id)}
+              onNewSubfolder={() => onNewSubfolder(folder.id)}
+              onRename={() => onRename(folder)}
+              onExport={() => onExport(folder)}
+              onDelete={() => onDelete(folder)}
+            />
+            {hasChildren && isExpanded ? (
+              <FolderTreeList
+                parentId={folder.id}
+                depth={depth + 1}
+                activeFolderId={activeFolderId}
+                childFoldersMap={childFoldersMap}
+                recursiveCounts={recursiveCounts}
+                expanded={expanded}
+                onToggleExpand={onToggleExpand}
+                onSelect={onSelect}
+                onNewSubfolder={onNewSubfolder}
+                onRename={onRename}
+                onExport={onExport}
+                onDelete={onDelete}
+              />
+            ) : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function FolderTreeRow({
+  folder,
+  depth,
+  hasChildren,
+  isExpanded,
+  isActive,
+  count,
+  onToggleExpand,
+  onSelect,
+  onNewSubfolder,
+  onRename,
+  onExport,
+  onDelete,
+}: {
+  folder: Folder;
+  depth: number;
+  hasChildren: boolean;
+  isExpanded: boolean;
+  isActive: boolean;
+  count: number;
+  onToggleExpand: () => void;
+  onSelect: () => void;
+  onNewSubfolder: () => void;
+  onRename: () => void;
+  onExport: () => void;
+  onDelete: () => void;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  return (
+    <div
+      className={`group relative flex h-9 items-center rounded-lg pr-1 transition-colors ${
+        isActive
+          ? "bg-[#0a84ff]/15 text-[#f5f5f7] ring-1 ring-inset ring-[#0a84ff]/40"
+          : "text-[#c7c7cc] hover:bg-white/[0.05] hover:text-[#f5f5f7]"
+      }`}
+      style={{ paddingLeft: `${8 + Math.min(depth, 4) * 14}px` }}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        setMenuOpen(true);
+      }}
+    >
+      {hasChildren ? (
+        <button
+          type="button"
+          aria-label={isExpanded ? "Collapse folder" : "Expand folder"}
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggleExpand();
+          }}
+          className="grid size-5 shrink-0 place-items-center rounded text-[#8e8e93] hover:bg-white/[0.08] hover:text-[#f5f5f7]"
+        >
+          {isExpanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+        </button>
+      ) : (
+        <span className="size-5 shrink-0" aria-hidden="true" />
+      )}
+
+      <button
+        type="button"
+        onClick={onSelect}
+        className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left text-[13px] font-medium"
+      >
+        {isActive ? (
+          <FolderOpen className="size-4 shrink-0 text-[#f5c542]" />
+        ) : (
+          <FolderIcon className="size-4 shrink-0 text-[#f5c542]/80" />
+        )}
+        <span className="truncate">{folder.name}</span>
+      </button>
+
+      <span className="mr-1 text-xs tabular-nums text-[#8e8e93] group-hover:hidden">{count}</span>
+
+      <ActionMenu
+        open={menuOpen}
+        onOpenChange={setMenuOpen}
+        triggerClassName="hidden size-7 place-items-center rounded-md text-[#98989f] hover:bg-white/[0.09] hover:text-[#f5f5f7] group-hover:grid focus-visible:grid"
+        items={[
+          { label: "New subfolder", icon: <FolderPlus className="size-3.5" />, onSelect: onNewSubfolder },
+          { label: "Rename", icon: <Pencil className="size-3.5" />, onSelect: onRename },
+          { label: "Export folder", icon: <Download className="size-3.5" />, onSelect: onExport },
+          { label: "Delete folder", icon: <Trash2 className="size-3.5" />, onSelect: onDelete, danger: true },
+        ]}
+      />
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Main Canvas Subfolder Tile                                                 */
+/* -------------------------------------------------------------------------- */
+
+function SubfolderTile({
+  folder,
+  presetCount,
+  subfolderCount,
+  onOpen,
+  onNewSubfolder,
+  onRename,
+  onExport,
+  onDelete,
+}: {
+  folder: Folder;
+  presetCount: number;
+  subfolderCount: number;
+  onOpen: () => void;
+  onNewSubfolder: () => void;
+  onRename: () => void;
+  onExport: () => void;
+  onDelete: () => void;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  return (
+    <div
+      className="group relative flex items-center gap-3 rounded-xl border border-white/[0.09] bg-[#222224] px-3.5 py-3 transition-colors hover:border-white/[0.2] hover:bg-[#28282b]"
+      onContextMenu={(event) => {
+        event.preventDefault();
+        setMenuOpen(true);
+      }}
+    >
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+      >
+        <span className="grid size-10 shrink-0 place-items-center rounded-lg border border-white/[0.08] bg-[#2b2b2e] text-[#f5c542]">
+          <FolderIcon className="size-5" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[14px] font-semibold text-[#f5f5f7]">{folder.name}</span>
+          <span className="mt-0.5 flex items-center gap-1.5 text-xs tabular-nums text-[#8e8e93]">
+            <span>
+              {presetCount} preset{presetCount === 1 ? "" : "s"}
+            </span>
+            {subfolderCount > 0 ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {subfolderCount} folder{subfolderCount === 1 ? "" : "s"}
+                </span>
+              </>
+            ) : null}
+          </span>
+        </span>
+      </button>
+
+      <ActionMenu
+        open={menuOpen}
+        onOpenChange={setMenuOpen}
+        triggerClassName="grid size-8 shrink-0 place-items-center rounded-lg text-[#8e8e93] opacity-70 transition-opacity hover:bg-white/[0.08] hover:text-[#f5f5f7] group-hover:opacity-100"
+        items={[
+          { label: "Open folder", icon: <FolderOpen className="size-3.5" />, onSelect: onOpen },
+          { label: "New subfolder", icon: <FolderPlus className="size-3.5" />, onSelect: onNewSubfolder },
+          { label: "Rename", icon: <Pencil className="size-3.5" />, onSelect: onRename },
+          { label: "Export folder", icon: <Download className="size-3.5" />, onSelect: onExport },
+          { label: "Delete folder", icon: <Trash2 className="size-3.5" />, onSelect: onDelete, danger: true },
+        ]}
+      />
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Preset Grid Card                                                           */
+/* -------------------------------------------------------------------------- */
+
+function PresetGridCard({
+  preset,
+  folderName,
+  selectMode,
+  isSelected,
+  isCopied,
+  onOpen,
+  onCopy,
+  onToggleStar,
+  onEdit,
+  onDuplicate,
+  onMove,
+  onDelete,
+}: {
+  preset: Preset;
+  folderName?: string;
+  selectMode: boolean;
+  isSelected: boolean;
+  isCopied: boolean;
+  onOpen: () => void;
+  onCopy: (e: MouseEvent) => void;
+  onToggleStar: (e: MouseEvent) => void;
+  onEdit: () => void;
+  onDuplicate: () => void;
+  onMove: () => void;
+  onDelete: () => void;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const shot =
+    preset.thumbnail?.posterDataUrl ||
+    (preset.thumbnail?.type?.startsWith("image/") ? preset.thumbnail.dataUrl : "");
+  const isVideo = preset.thumbnail?.type === "video/mp4";
+  const tagSummary = preset.tags?.slice(0, 2).map((t) => t.name).join(" / ");
+  const extraTagCount = (preset.tags?.length ?? 0) > 2 ? (preset.tags?.length ?? 0) - 2 : 0;
+
+  return (
+    <article
+      className={`group relative flex flex-col overflow-hidden rounded-2xl border bg-[#222224] transition-all duration-150 ${
+        isSelected
+          ? "border-[#0a84ff] ring-2 ring-[#0a84ff]/35"
+          : "border-white/[0.09] hover:-translate-y-0.5 hover:border-white/[0.2]"
+      }`}
+    >
+      {/* Media / Prompt Preview Area */}
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={onOpen}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onOpen();
+          }
+        }}
+        className="relative aspect-[4/3] w-full cursor-pointer overflow-hidden bg-[#151517] text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0a84ff]"
+      >
+        {shot ? (
+          <img
+            src={shot}
+            alt={preset.title}
+            loading="lazy"
+            decoding="async"
+            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+          />
+        ) : (
+          <div className="flex h-full w-full flex-col justify-between bg-[#171719] p-4">
+            <p className="line-clamp-5 font-mono text-[12px] leading-relaxed text-[#a1a1aa]">
+              {preset.prompt || "Empty prompt"}
+            </p>
+            <div className="flex items-center gap-1.5 text-[11px] text-[#6e6e73]">
+              <FileText className="size-3.5" />
+              <span>Text preset</span>
+            </div>
+          </div>
+        )}
+
+        {/* Measured subtle scrim for media controls */}
+        {shot ? (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/75 via-black/30 to-transparent opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100" />
+        ) : null}
+
+        {/* Top-left: Selection indicator or Video indicator */}
+        {selectMode ? (
+          <span
+            aria-hidden="true"
+            className={`absolute top-2.5 left-2.5 grid size-6 place-items-center rounded-md border transition-colors ${
+              isSelected
+                ? "border-[#0a84ff] bg-[#0a84ff] text-white"
+                : "border-white/40 bg-black/55 text-transparent"
+            }`}
+          >
+            <Check className="size-3.5 stroke-[2.5]" />
+          </span>
+        ) : isVideo ? (
+          <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[11px] font-medium text-[#f5f5f7] backdrop-blur-xs">
+            <Film className="size-3" />
+            <span>MP4</span>
+          </span>
+        ) : null}
+
+        {/* Top-right: Inline Star Toggle */}
+        {!selectMode ? (
+          <button
+            type="button"
+            aria-label={preset.starred ? "Remove star" : "Star preset"}
+            aria-pressed={!!preset.starred}
+            onClick={onToggleStar}
+            className={`absolute top-2.5 right-2.5 grid size-8 place-items-center rounded-full border backdrop-blur-xs transition-all ${
+              preset.starred
+                ? "border-[#f5c542]/50 bg-[#1c1c1e]/85 text-[#f5c542] opacity-100"
+                : "border-white/15 bg-[#1c1c1e]/75 text-[#d1d1d6] opacity-0 hover:text-[#f5c542] group-hover:opacity-100 focus-visible:opacity-100"
+            }`}
+          >
+            <Star className={`size-4 ${preset.starred ? "fill-current" : ""}`} />
+          </button>
+        ) : null}
+
+        {/* Bottom-right Quick Hover Actions (Copy + Edit) */}
+        {!selectMode ? (
+          <div className="absolute right-2.5 bottom-2.5 flex items-center gap-1.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
+            <button
+              type="button"
+              onClick={onCopy}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium backdrop-blur-sm transition-colors ${
+                isCopied
+                  ? "border-[#0a84ff] bg-[#0a84ff] text-white"
+                  : "border-white/15 bg-[#1c1c1e]/90 text-[#f5f5f7] hover:bg-[#2c2c2e]"
+              }`}
+            >
+              {isCopied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+              <span>{isCopied ? "Copied" : "Copy"}</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Edit preset"
+              onClick={(event) => {
+                event.stopPropagation();
+                onEdit();
+              }}
+              className="grid size-8 place-items-center rounded-lg border border-white/15 bg-[#1c1c1e]/90 text-[#f5f5f7] backdrop-blur-sm transition-colors hover:bg-[#2c2c2e]"
+              title="Edit preset"
+            >
+              <Pencil className="size-3.5" />
+            </button>
+          </div>
+        ) : null}
+      </div>
+
+      {/* Card Body */}
+      <div className="flex flex-1 flex-col justify-between gap-2.5 border-t border-white/[0.08] p-3.5">
+        <div className="min-w-0">
+          <div className="flex items-start justify-between gap-2">
+            <button
+              type="button"
+              onClick={onOpen}
+              className="min-w-0 flex-1 text-left text-[15px] leading-snug font-semibold text-[#f5f5f7] hover:text-[#409cff]"
+            >
+              <span className="line-clamp-1">{preset.title}</span>
+            </button>
+            {!selectMode ? (
+              <ActionMenu
+                open={menuOpen}
+                onOpenChange={setMenuOpen}
+                triggerClassName="grid size-7 shrink-0 -mr-1 -mt-0.5 place-items-center rounded-md text-[#8e8e93] hover:bg-white/[0.08] hover:text-[#f5f5f7]"
+                items={[
+                  { label: "Copy prompt", icon: <Copy className="size-3.5" />, onSelect: () => onCopy({ stopPropagation() {} } as MouseEvent) },
+                  { label: "Edit preset", icon: <Pencil className="size-3.5" />, onSelect: onEdit },
+                  { label: "Duplicate", icon: <Layers className="size-3.5" />, onSelect: onDuplicate },
+                  { label: "Move to folder…", icon: <FolderInput className="size-3.5" />, onSelect: onMove },
+                  { label: "Delete preset", icon: <Trash2 className="size-3.5" />, onSelect: onDelete, danger: true },
+                ]}
+              />
+            ) : null}
+          </div>
+
+          {shot ? (
+            <p className="mt-1 line-clamp-2 text-[12.5px] leading-relaxed text-[#98989f]">
+              {preset.prompt}
+            </p>
+          ) : null}
+        </div>
+
+        {/* Clean Unboxed Metadata Footer (Zero Pills) */}
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] tabular-nums text-[#7c7c82]">
+          {folderName ? (
+            <>
+              <span className="max-w-[110px] truncate text-[#a1a1aa]">{folderName}</span>
+              <span aria-hidden="true">·</span>
+            </>
+          ) : null}
+          {tagSummary ? (
+            <>
+              <span className="max-w-[140px] truncate text-[#a1a1aa]">
+                {tagSummary}
+                {extraTagCount > 0 ? ` +${extraTagCount}` : ""}
+              </span>
+              <span aria-hidden="true">·</span>
+            </>
+          ) : null}
+          <span>{preset.prompt.length} chars</span>
+          <span aria-hidden="true">·</span>
+          <span>{formatShortDate(preset.createdAt)}</span>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Preset List Row (High-Density View)                                        */
+/* -------------------------------------------------------------------------- */
+
+function PresetListRow({
+  preset,
+  folderName,
+  selectMode,
+  isSelected,
+  isCopied,
+  onOpen,
+  onCopy,
+  onToggleStar,
+  onEdit,
+  onDuplicate,
+  onMove,
+  onDelete,
+}: {
+  preset: Preset;
+  folderName?: string;
+  selectMode: boolean;
+  isSelected: boolean;
+  isCopied: boolean;
+  onOpen: () => void;
+  onCopy: (e: MouseEvent) => void;
+  onToggleStar: (e: MouseEvent) => void;
+  onEdit: () => void;
+  onDuplicate: () => void;
+  onMove: () => void;
+  onDelete: () => void;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const shot =
+    preset.thumbnail?.posterDataUrl ||
+    (preset.thumbnail?.type?.startsWith("image/") ? preset.thumbnail.dataUrl : "");
+  const tagSummary = preset.tags?.slice(0, 2).map((t) => t.name).join(" / ");
+
+  return (
+    <div
+      className={`group flex items-center gap-3.5 px-4 py-3 transition-colors ${
+        isSelected ? "bg-[#0a84ff]/12" : "hover:bg-white/[0.03]"
+      }`}
+    >
+      {selectMode ? (
+        <button
+          type="button"
+          aria-label={isSelected ? "Deselect preset" : "Select preset"}
+          onClick={onOpen}
+          className={`grid size-5 shrink-0 place-items-center rounded border transition-colors ${
+            isSelected ? "border-[#0a84ff] bg-[#0a84ff] text-white" : "border-white/30 bg-transparent text-transparent"
+          }`}
+        >
+          <Check className="size-3.5 stroke-[2.5]" />
+        </button>
+      ) : null}
+
+      {/* Compact Thumbnail */}
+      <button
+        type="button"
+        onClick={onOpen}
+        className="relative size-12 shrink-0 overflow-hidden rounded-lg border border-white/[0.08] bg-[#151517]"
+      >
+        {shot ? (
+          <img src={shot} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
+        ) : (
+          <span className="grid h-full w-full place-items-center text-[#7c7c82]">
+            <FileText className="size-4" />
+          </span>
+        )}
+      </button>
+
+      {/* Main Content */}
+      <button type="button" onClick={onOpen} className="min-w-0 flex-1 text-left">
+        <div className="flex items-center gap-2">
+          <span className="truncate text-[14px] font-semibold text-[#f5f5f7] group-hover:text-[#409cff]">
+            {preset.title}
+          </span>
+          {preset.starred ? (
+            <Star className="size-3.5 shrink-0 fill-[#f5c542] text-[#f5c542]" aria-label="Starred" />
+          ) : null}
+        </div>
+        <p className="mt-0.5 truncate text-xs text-[#98989f]">{preset.prompt}</p>
+        <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[11px] tabular-nums text-[#7c7c82]">
+          {folderName ? (
+            <>
+              <span className="text-[#a1a1aa]">{folderName}</span>
+              <span aria-hidden="true">·</span>
+            </>
+          ) : null}
+          {tagSummary ? (
+            <>
+              <span className="text-[#a1a1aa]">{tagSummary}</span>
+              <span aria-hidden="true">·</span>
+            </>
+          ) : null}
+          <span>{preset.prompt.length} chars</span>
+          <span aria-hidden="true">·</span>
+          <span>{formatShortDate(preset.createdAt)}</span>
+        </div>
+      </button>
+
+      {/* Inline Row Actions */}
+      {!selectMode ? (
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={onCopy}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+              isCopied
+                ? "border-[#0a84ff] bg-[#0a84ff] text-white"
+                : "border-white/[0.1] bg-[#262629] text-[#e5e5ea] hover:bg-[#323236]"
+            }`}
+          >
+            {isCopied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+            <span className="hidden sm:inline">{isCopied ? "Copied" : "Copy"}</span>
+          </button>
+          <button
+            type="button"
+            aria-label={preset.starred ? "Unstar" : "Star"}
+            onClick={onToggleStar}
+            className={`grid size-8 place-items-center rounded-lg transition-colors hover:bg-white/[0.08] ${
+              preset.starred ? "text-[#f5c542]" : "text-[#8e8e93] hover:text-[#f5c542]"
+            }`}
+          >
+            <Star className={`size-4 ${preset.starred ? "fill-current" : ""}`} />
+          </button>
+          <button
+            type="button"
+            aria-label="Edit preset"
+            onClick={onEdit}
+            className="hidden size-8 place-items-center rounded-lg text-[#8e8e93] transition-colors hover:bg-white/[0.08] hover:text-[#f5f5f7] sm:grid"
+          >
+            <Pencil className="size-3.5" />
+          </button>
+          <ActionMenu
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
+            triggerClassName="grid size-8 place-items-center rounded-lg text-[#8e8e93] hover:bg-white/[0.08] hover:text-[#f5f5f7]"
+            items={[
+              { label: "Edit preset", icon: <Pencil className="size-3.5" />, onSelect: onEdit },
+              { label: "Duplicate", icon: <Layers className="size-3.5" />, onSelect: onDuplicate },
+              { label: "Move to folder…", icon: <FolderInput className="size-3.5" />, onSelect: onMove },
+              { label: "Delete preset", icon: <Trash2 className="size-3.5" />, onSelect: onDelete, danger: true },
+            ]}
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Reusable Popover Action Menu                                               */
+/* -------------------------------------------------------------------------- */
+
+function ActionMenu({
+  open,
+  onOpenChange,
+  triggerClassName,
+  items,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  triggerClassName: string;
+  items: Array<{ label: string; icon: ReactNode; onSelect: () => void; danger?: boolean }>;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (containerRef.current?.contains(event.target as Node)) return;
+      onOpenChange(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onOpenChange(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, onOpenChange]);
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        aria-label="More actions"
+        aria-expanded={open}
+        aria-haspopup="menu"
+        onClick={(event) => {
+          event.stopPropagation();
+          onOpenChange(!open);
+        }}
+        className={triggerClassName}
+      >
+        <MoreHorizontal className="size-4" />
+      </button>
+      {open ? (
+        <div
+          role="menu"
+          onClick={(event) => event.stopPropagation()}
+          className="absolute top-full right-0 z-30 mt-1 w-44 rounded-xl border border-white/[0.12] bg-[#2a2a2d] p-1 shadow-xl"
+        >
+          {items.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onOpenChange(false);
+                item.onSelect();
+              }}
+              className={`flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-medium transition-colors ${
+                item.danger
+                  ? "text-[#ff6961] hover:bg-[#ff453a]/15"
+                  : "text-[#e5e5ea] hover:bg-white/[0.08]"
+              }`}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Upgraded Preset Editor Modal (with Tags, Star & Dropzone)                  */
+/* -------------------------------------------------------------------------- */
+
+function PresetEditorModal({
+  preset,
+  defaultFolderId,
+  onClose,
+}: {
+  preset: Preset | null;
+  defaultFolderId: string | null;
+  onClose: () => void;
+}) {
+  const folders = useVault((s) => s.folders);
+  const savePresetDraft = useVault((s) => s.savePresetDraft);
+  const toast = useVault((s) => s.toast);
+
+  const [title, setTitle] = useState(preset?.title ?? "");
+  const [prompt, setPrompt] = useState(preset?.prompt ?? "");
+  const [dest, setDest] = useState(preset?.folderId ?? defaultFolderId ?? "");
+  const [starred, setStarred] = useState(!!preset?.starred);
+  const [thumb, setThumb] = useState<Thumbnail | null>(preset?.thumbnail ?? null);
+  const [tags, setTags] = useState<PresetTag[]>(preset?.tags ?? []);
+  const [newTagName, setNewTagName] = useState("");
+  const [newTagInfo, setNewTagInfo] = useState("");
+  const [dragging, setDragging] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const flattenedFolders = useMemo(() => buildFlattenedFolders(folders), [folders]);
+  const wordCount = useMemo(() => (prompt.trim() ? prompt.trim().split(/\s+/).length : 0), [prompt]);
+
+  async function processMediaFile(file: File) {
+    try {
+      const { fileToThumbnail } = await import("@/lib/vault/db");
+      const next = await fileToThumbnail(file);
+      setThumb(next);
+    } catch (reason: unknown) {
+      toast(reason instanceof Error ? reason.message : "Could not read that media file.", true);
+    }
+  }
+
+  function handleDrop(event: DragEvent<HTMLLabelElement>) {
+    event.preventDefault();
+    setDragging(false);
+    const file = event.dataTransfer.files?.[0];
+    if (file) void processMediaFile(file);
+  }
+
+  function addTag() {
+    const cleanName = newTagName.trim();
+    if (!cleanName) return;
+    setTags((prev) => [
+      ...prev,
+      { id: `tag-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, name: cleanName, info: newTagInfo.trim() },
+    ]);
+    setNewTagName("");
+    setNewTagInfo("");
+  }
+
+  function handleSave() {
+    setBusy(true);
+    void savePresetDraft({
+      id: preset?.id,
+      title,
+      prompt,
+      folderId: dest || null,
+      thumbnail: thumb,
+      starred,
+      tags,
+    })
+      .then(onClose)
+      .catch((reason: unknown) => toast(reason instanceof Error ? reason.message : "Could not save preset.", true))
+      .finally(() => setBusy(false));
+  }
+
+  return (
+    <StudioModal title={preset ? "Edit preset" : "New preset"} maxWidth="max-w-2xl" onClose={onClose}>
+      <div className="grid gap-5 md:grid-cols-[minmax(0,1.25fr)_minmax(0,0.85fr)]">
+        {/* Left Column: Title, Folder, Prompt, Tags */}
+        <div className="space-y-4">
+          <div className="flex items-end gap-2.5">
+            <div className="min-w-0 flex-1">
+              <label htmlFor="preset-title-input" className="mb-1.5 block text-xs font-medium text-[#a1a1aa]">
+                Title
+              </label>
+              <input
+                id="preset-title-input"
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+                placeholder="e.g. Cinematic 35mm Portrait"
+                autoFocus
+                className="h-10 w-full rounded-xl border border-white/[0.12] bg-[#18181a] px-3 text-sm text-[#f5f5f7] placeholder:text-[#6e6e73] focus:border-[#0a84ff] focus:outline-none"
+              />
+            </div>
+            <button
+              type="button"
+              aria-pressed={starred}
+              onClick={() => setStarred((v) => !v)}
+              className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors ${
+                starred
+                  ? "border-[#f5c542]/50 bg-[#f5c542]/15 text-[#f5c542]"
+                  : "border-white/[0.12] bg-[#18181a] text-[#98989f] hover:text-[#f5f5f7]"
+              }`}
+            >
+              <Star className={`size-4 ${starred ? "fill-current" : ""}`} />
+              <span>{starred ? "Starred" : "Star"}</span>
+            </button>
+          </div>
+
+          <div>
+            <label htmlFor="preset-folder-select" className="mb-1.5 block text-xs font-medium text-[#a1a1aa]">
+              Folder
+            </label>
+            <select
+              id="preset-folder-select"
+              value={dest}
+              onChange={(event) => setDest(event.target.value)}
+              className="h-10 w-full rounded-xl border border-white/[0.12] bg-[#18181a] px-3 text-sm text-[#f5f5f7] focus:border-[#0a84ff] focus:outline-none"
+            >
+              <option value="">Main presets</option>
+              {flattenedFolders.map(({ folder, pathLabel }) => (
+                <option key={folder.id} value={folder.id}>
+                  {pathLabel}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <div className="mb-1.5 flex items-center justify-between">
+              <label htmlFor="preset-prompt-input" className="text-xs font-medium text-[#a1a1aa]">
+                Prompt
+              </label>
+              <span className="text-[11px] tabular-nums text-[#7c7c82]">
+                {wordCount} words · {prompt.length} chars
+              </span>
+            </div>
+            <textarea
+              id="preset-prompt-input"
+              value={prompt}
+              onChange={(event) => setPrompt(event.target.value)}
+              rows={7}
+              placeholder="Write or paste your ComfyUI prompt…"
+              className="w-full resize-y rounded-xl border border-white/[0.12] bg-[#18181a] p-3 text-sm leading-relaxed text-[#f5f5f7] placeholder:text-[#6e6e73] focus:border-[#0a84ff] focus:outline-none"
+            />
+          </div>
+
+          {/* Tags & Workflow Notes */}
+          <div>
+            <p className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-[#a1a1aa]">
+              <Tag className="size-3.5" />
+              <span>Tags & parameters</span>
+              <span className="font-normal text-[#6e6e73]">(optional)</span>
+            </p>
+            <div className="flex gap-2">
+              <input
+                value={newTagName}
+                onChange={(e) => setNewTagName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    addTag();
+                  }
+                }}
+                placeholder="Tag (e.g. Flux, LoRA)"
+                className="h-9 min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-[#18181a] px-2.5 text-xs text-[#f5f5f7] placeholder:text-[#6e6e73] focus:border-[#0a84ff] focus:outline-none"
+              />
+              <input
+                value={newTagInfo}
+                onChange={(e) => setNewTagInfo(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    addTag();
+                  }
+                }}
+                placeholder="Note (e.g. CFG 3.5)"
+                className="h-9 min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-[#18181a] px-2.5 text-xs text-[#f5f5f7] placeholder:text-[#6e6e73] focus:border-[#0a84ff] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={addTag}
+                disabled={!newTagName.trim()}
+                className="h-9 shrink-0 rounded-lg border border-white/[0.12] bg-[#2a2a2d] px-3 text-xs font-medium text-[#f5f5f7] hover:bg-[#343438] disabled:opacity-40"
+              >
+                Add
+              </button>
+            </div>
+            {tags.length > 0 ? (
+              <ul className="mt-2 divide-y divide-white/[0.06] rounded-lg border border-white/[0.08] bg-[#18181a]">
+                {tags.map((tag) => (
+                  <li key={tag.id} className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs">
+                    <span className="min-w-0 truncate text-[#e5e5ea]">
+                      <strong className="font-medium">{tag.name}</strong>
+                      {tag.info ? <span className="text-[#8e8e93]"> · {tag.info}</span> : null}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${tag.name}`}
+                      onClick={() => setTags((prev) => prev.filter((item) => item.id !== tag.id))}
+                      className="grid size-6 shrink-0 place-items-center rounded text-[#8e8e93] hover:bg-white/[0.08] hover:text-[#ff6961]"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        </div>
+
+        {/* Right Column: Reference Media Dropzone */}
+        <div className="flex flex-col">
+          <span className="mb-1.5 block text-xs font-medium text-[#a1a1aa]">Reference media</span>
+          <label
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={handleDrop}
+            className={`relative flex min-h-[220px] flex-1 cursor-pointer flex-col items-center justify-center overflow-hidden rounded-xl border border-dashed p-3 text-center transition-colors ${
+              dragging
+                ? "border-[#0a84ff] bg-[#0a84ff]/10"
+                : "border-white/[0.14] bg-[#18181a] hover:border-white/[0.28]"
+            }`}
+          >
+            {thumb ? (
+              <img
+                src={thumb.posterDataUrl || thumb.dataUrl}
+                alt="Reference preview"
+                className="max-h-64 w-auto rounded-lg object-contain"
+              />
+            ) : (
+              <div className="flex flex-col items-center gap-2 px-3">
+                <div className="grid size-10 place-items-center rounded-xl bg-[#242426] text-[#98989f]">
+                  <ImagePlus className="size-5" />
+                </div>
+                <p className="text-xs font-medium text-[#e5e5ea]">Drop image or MP4 here</p>
+                <p className="text-[11px] text-[#7c7c82]">or click to browse · up to 16 MB</p>
+              </div>
+            )}
+            <input
+              hidden
+              type="file"
+              accept="image/*,video/mp4"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) void processMediaFile(file);
+              }}
+            />
+          </label>
+
+          {thumb ? (
+            <div className="mt-2.5 flex items-center justify-between gap-2 text-xs text-[#8e8e93]">
+              <span className="truncate tabular-nums">
+                {thumb.width && thumb.height ? `${thumb.width}×${thumb.height}` : thumb.type.split("/")[1]?.toUpperCase()}
+                {thumb.size ? ` · ${formatBytes(thumb.size)}` : ""}
+              </span>
+              <button
+                type="button"
+                onClick={() => setThumb(null)}
+                className="shrink-0 font-medium text-[#ff6961] hover:underline"
+              >
+                Remove media
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Footer Actions */}
+      <div className="mt-6 flex items-center justify-end gap-2.5 border-t border-white/[0.08] pt-4">
+        <button
+          type="button"
+          onClick={onClose}
+          className="h-10 rounded-xl px-4 text-[13px] font-medium text-[#c7c7cc] hover:bg-white/[0.06] hover:text-[#f5f5f7]"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          disabled={busy || !title.trim() || !prompt.trim()}
+          onClick={handleSave}
+          className="h-10 rounded-xl bg-[#0a84ff] px-5 text-[13px] font-semibold text-white transition-colors hover:bg-[#2994ff] disabled:opacity-40"
+        >
+          {busy ? "Saving…" : preset ? "Save changes" : "Create preset"}
+        </button>
+      </div>
+    </StudioModal>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Folder Create / Rename Modal                                               */
+/* -------------------------------------------------------------------------- */
+
+function FolderDialogModal({
+  folder,
+  parentId,
+  onClose,
+  onRequestDelete,
+}: {
+  folder: Folder | null;
+  parentId: string | null;
+  onClose: () => void;
+  onRequestDelete: (folder: Folder) => void;
+}) {
+  const folders = useVault((s) => s.folders);
+  const createOrRenameFolder = useVault((s) => s.createOrRenameFolder);
+  const toast = useVault((s) => s.toast);
+  const [name, setName] = useState(folder?.name ?? "");
+  const [busy, setBusy] = useState(false);
+
+  const parentFolder = parentId ? folders.find((f) => f.id === parentId) : null;
+
+  function submit() {
+    setBusy(true);
+    void createOrRenameFolder(name, folder ? { id: folder.id } : { parentId })
+      .then(onClose)
+      .catch((reason: unknown) => toast(reason instanceof Error ? reason.message : "Could not save folder.", true))
+      .finally(() => setBusy(false));
+  }
+
+  return (
+    <StudioModal title={folder ? "Rename folder" : "New folder"} maxWidth="max-w-md" onClose={onClose}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit();
+        }}
+      >
+        {parentFolder && !folder ? (
+          <p className="mb-3 text-xs text-[#98989f]">
+            Creating inside <span className="font-medium text-[#f5f5f7]">{parentFolder.name}</span>
+          </p>
+        ) : null}
+        <label htmlFor="folder-name-input" className="mb-1.5 block text-xs font-medium text-[#a1a1aa]">
+          Folder name
+        </label>
+        <input
+          id="folder-name-input"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          placeholder="e.g. Portraits, Flux Styles, Lighting"
+          autoFocus
+          className="h-10 w-full rounded-xl border border-white/[0.12] bg-[#18181a] px-3 text-sm text-[#f5f5f7] placeholder:text-[#6e6e73] focus:border-[#0a84ff] focus:outline-none"
+        />
+
+        <div className="mt-5 flex items-center justify-between gap-2 border-t border-white/[0.08] pt-4">
+          {folder ? (
+            <button
+              type="button"
+              onClick={() => onRequestDelete(folder)}
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl px-3 text-[13px] font-medium text-[#ff6961] hover:bg-[#ff453a]/12"
+            >
+              <Trash2 className="size-4" />
+              <span>Delete</span>
+            </button>
+          ) : (
+            <span />
+          )}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-10 rounded-xl px-4 text-[13px] font-medium text-[#c7c7cc] hover:bg-white/[0.06] hover:text-[#f5f5f7]"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={busy || !name.trim()}
+              className="h-10 rounded-xl bg-[#0a84ff] px-5 text-[13px] font-semibold text-white transition-colors hover:bg-[#2994ff] disabled:opacity-40"
+            >
+              {busy ? "Saving…" : folder ? "Save" : "Create folder"}
+            </button>
+          </div>
+        </div>
+      </form>
+    </StudioModal>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Move Presets Modal                                                         */
+/* -------------------------------------------------------------------------- */
+
+function MovePresetsModal({
+  label,
+  currentFolderId,
+  onClose,
+  onMove,
+}: {
+  label: string;
+  currentFolderId: string | null;
+  onClose: () => void;
+  onMove: (destinationId: string | null) => void;
+}) {
+  const folders = useVault((s) => s.folders);
+  const [destination, setDestination] = useState<string>(currentFolderId ?? "");
+  const flattened = useMemo(() => buildFlattenedFolders(folders), [folders]);
+
+  return (
+    <StudioModal title={`Move ${label}`} maxWidth="max-w-md" onClose={onClose}>
+      <p className="mb-3 text-xs text-[#98989f]">Choose a destination folder:</p>
+      <div className="max-h-72 space-y-1 overflow-y-auto rounded-xl border border-white/[0.08] bg-[#18181a] p-1.5">
+        <button
+          type="button"
+          onClick={() => setDestination("")}
+          className={`flex h-9 w-full items-center justify-between rounded-lg px-2.5 text-left text-[13px] font-medium transition-colors ${
+            destination === ""
+              ? "bg-[#0a84ff]/15 text-[#f5f5f7] ring-1 ring-inset ring-[#0a84ff]/45"
+              : "text-[#c7c7cc] hover:bg-white/[0.05]"
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            <Layers className="size-4 text-[#0a84ff]" />
+            <span>Main presets (root)</span>
+          </span>
+          {destination === "" ? <Check className="size-4 text-[#0a84ff]" /> : null}
+        </button>
+
+        {flattened.map(({ folder, depth }) => (
+          <button
+            key={folder.id}
+            type="button"
+            onClick={() => setDestination(folder.id)}
+            style={{ paddingLeft: `${10 + Math.min(depth, 4) * 16}px` }}
+            className={`flex h-9 w-full items-center justify-between rounded-lg pr-2.5 text-left text-[13px] font-medium transition-colors ${
+              destination === folder.id
+                ? "bg-[#0a84ff]/15 text-[#f5f5f7] ring-1 ring-inset ring-[#0a84ff]/45"
+                : "text-[#c7c7cc] hover:bg-white/[0.05]"
+            }`}
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <FolderIcon className="size-4 shrink-0 text-[#f5c542]" />
+              <span className="truncate">{folder.name}</span>
+            </span>
+            {destination === folder.id ? <Check className="size-4 shrink-0 text-[#0a84ff]" /> : null}
+          </button>
+        ))}
+
+        {flattened.length === 0 ? (
+          <p className="px-3 py-4 text-center text-xs text-[#7c7c82]">
+            No folders created yet.
+          </p>
+        ) : null}
+      </div>
+
+      <div className="mt-5 flex items-center justify-end gap-2 border-t border-white/[0.08] pt-4">
+        <button
+          type="button"
+          onClick={onClose}
+          className="h-10 rounded-xl px-4 text-[13px] font-medium text-[#c7c7cc] hover:bg-white/[0.06] hover:text-[#f5f5f7]"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={() => onMove(destination || null)}
+          className="h-10 rounded-xl bg-[#0a84ff] px-5 text-[13px] font-semibold text-white transition-colors hover:bg-[#2994ff]"
+        >
+          Move here
+        </button>
+      </div>
+    </StudioModal>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Studio Modal & Confirmation Dialog                                         */
+/* -------------------------------------------------------------------------- */
+
+function StudioModal({
+  title,
+  maxWidth = "max-w-lg",
+  onClose,
+  children,
+}: {
+  title: string;
+  maxWidth?: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 grid place-items-end bg-black/70 p-3 backdrop-blur-xs sm:place-items-center"
+      onClick={onClose}
+    >
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className={`max-h-[90vh] w-full ${maxWidth} overflow-y-auto rounded-2xl border border-white/[0.12] bg-[#242426] p-5 text-[#f5f5f7] shadow-2xl sm:p-6`}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header className="mb-4 flex items-center justify-between gap-3">
+          <h2 className="text-lg font-semibold tracking-tight text-[#f5f5f7]">{title}</h2>
+          <button
+            type="button"
+            aria-label="Close dialog"
+            onClick={onClose}
+            className="grid size-8 place-items-center rounded-lg text-[#98989f] transition-colors hover:bg-white/[0.08] hover:text-[#f5f5f7]"
+          >
+            <X className="size-4" />
+          </button>
+        </header>
+        {children}
+      </section>
+    </div>
+  );
+}
+
+function StudioConfirmModal({
+  title,
+  body,
+  confirmLabel,
+  onCancel,
+  onConfirm,
+}: {
+  title: string;
+  body: string;
+  confirmLabel: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <StudioModal title={title} maxWidth="max-w-md" onClose={onCancel}>
+      <p className="text-sm leading-relaxed text-[#a1a1aa]">{body}</p>
+      <div className="mt-5 flex items-center justify-end gap-2 border-t border-white/[0.08] pt-4">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="h-10 rounded-xl px-4 text-[13px] font-medium text-[#c7c7cc] hover:bg-white/[0.06] hover:text-[#f5f5f7]"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={onConfirm}
+          className="h-10 rounded-xl bg-[#ff453a] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#ff5c52]"
+        >
+          {confirmLabel}
+        </button>
+      </div>
+    </StudioModal>
+  );
+}

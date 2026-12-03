@@ -66,7 +66,15 @@ type State = {
   deleteCards: (ids: string[]) => Promise<void>;
   clearLibrary: () => Promise<void>;
   convertCard: (id: string) => Promise<void>;
-  savePresetDraft: (draft: { id?: string; title: string; prompt: string; folderId: string | null; thumbnail: Thumbnail | null }) => Promise<void>;
+  savePresetDraft: (draft: {
+    id?: string;
+    title: string;
+    prompt: string;
+    folderId: string | null;
+    thumbnail: Thumbnail | null;
+    starred?: boolean;
+    tags?: Preset["tags"];
+  }) => Promise<void>;
   updatePreset: (id: string, patch: Partial<Preset>) => Promise<void>;
   deletePreset: (id: string) => Promise<void>;
   deleteSelectedPresets: () => Promise<void>;
@@ -264,10 +272,14 @@ export const useVault = create<State>((set, get) => ({
       title,
       prompt,
       ...(draft.folderId ? { folderId: draft.folderId } : { folderId: undefined }),
+      ...(draft.starred !== undefined ? { starred: draft.starred || undefined } : {}),
+      ...(draft.tags !== undefined ? { tags: draft.tags.length ? draft.tags : undefined } : {}),
     };
     if (draft.thumbnail) preset.thumbnail = draft.thumbnail;
     else delete preset.thumbnail;
     if (!preset.folderId) delete preset.folderId;
+    if (!preset.starred) delete preset.starred;
+    if (!preset.tags?.length) delete preset.tags;
     await savePreset(preset);
     const presets = get().presets.some((item) => item.id === preset.id)
       ? get().presets.map((item) => (item.id === preset.id ? preset : item))
