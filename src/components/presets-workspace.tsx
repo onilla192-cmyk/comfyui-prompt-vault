@@ -1026,7 +1026,7 @@ export function PresetsWorkspace({
           {/* Presets Section */}
           {visiblePresets.length > 0 ? (
             <section aria-label="Preset cards">
-              <div className="mb-2.5 flex items-center justify-between gap-2">
+              <div className="mb-2.5 hidden items-center justify-between gap-2 lg:flex">
                 <h3 className="text-xs font-semibold tracking-wide text-[#98989f]">
                   Presets{" "}
                   <span className="font-normal tabular-nums text-[#7c7c82]">
@@ -1036,29 +1036,18 @@ export function PresetsWorkspace({
                       : ""}
                   </span>
                 </h3>
-                <div className="flex items-center gap-2">
-                  {hasActiveFilters ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchQuery("");
-                        if (starredOnly) toggleStarredOnly();
-                      }}
-                      className="text-xs font-medium text-[#0a84ff] hover:text-[#409cff]"
-                    >
-                      Reset filters
-                    </button>
-                  ) : null}
+                {hasActiveFilters ? (
                   <button
                     type="button"
-                    aria-label={isListLayout ? "Switch to grid view" : "Switch to list view"}
-                    onClick={() => toggleLayout(pageId)}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#242426] px-2.5 text-xs font-medium text-[#c7c7cc] active:bg-[#2c2c2e] lg:hidden"
+                    onClick={() => {
+                      setSearchQuery("");
+                      if (starredOnly) toggleStarredOnly();
+                    }}
+                    className="text-xs font-medium text-[#0a84ff] hover:text-[#409cff]"
                   >
-                    {isListLayout ? <Grid2x2 className="size-3.5" /> : <List className="size-3.5" />}
-                    <span>{isListLayout ? "Grid" : "List"}</span>
+                    Reset filters
                   </button>
-                </div>
+                ) : null}
               </div>
 
               {!isListLayout ? (
@@ -1381,36 +1370,37 @@ export function PresetsWorkspace({
                 </button>
               </div>
 
-              {/* Row 2: Search + Select + Starred Filter + Sort & Options */}
-              <div className="flex items-center gap-1.5">
-                <div className="relative min-w-0 flex-1">
-                  <Search
-                    className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#8e8e93]"
-                    aria-hidden="true"
-                  />
-                  <input
-                    type="search"
-                    value={searchQuery}
-                    onChange={(event) => setSearchQuery(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") setMobileDockOpen(false);
-                    }}
-                    placeholder="Search…"
-                    aria-label="Search presets"
-                    className="h-11 w-full rounded-xl border border-white/[0.1] bg-[#262629] pr-8 pl-9 text-base text-[#f5f5f7] placeholder:text-[#7c7c82] focus:border-[#0a84ff]/70 focus:outline-none"
-                  />
-                  {searchQuery ? (
-                    <button
-                      type="button"
-                      aria-label="Clear search"
-                      onClick={() => setSearchQuery("")}
-                      className="absolute top-1/2 right-1.5 grid size-8 -translate-y-1/2 place-items-center rounded-lg text-[#98989f] active:bg-white/[0.08]"
-                    >
-                      <X className="size-4" />
-                    </button>
-                  ) : null}
-                </div>
+              {/* Row 2: Full-width Search */}
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#8e8e93]"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") setMobileDockOpen(false);
+                  }}
+                  placeholder="Search titles, prompts, or tags…"
+                  aria-label="Search presets"
+                  className="h-11 w-full rounded-xl border border-white/[0.1] bg-[#262629] pr-9 pl-9 text-base text-[#f5f5f7] placeholder:text-[#7c7c82] focus:border-[#0a84ff]/70 focus:outline-none"
+                />
+                {searchQuery ? (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => setSearchQuery("")}
+                    className="absolute top-1/2 right-1.5 grid size-8 -translate-y-1/2 place-items-center rounded-lg text-[#98989f] active:bg-white/[0.08]"
+                  >
+                    <X className="size-4" />
+                  </button>
+                ) : null}
+              </div>
 
+              {/* Row 3: Select + List/Grid + Starred Filter + Sort & Options */}
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   aria-pressed={selectMode}
@@ -1418,7 +1408,7 @@ export function PresetsWorkspace({
                     toggleSelect();
                     setMobileDockOpen(false);
                   }}
-                  className={`inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-[13px] font-medium transition-colors ${
+                  className={`inline-flex h-11 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-[13.5px] font-medium transition-colors ${
                     selectMode
                       ? "border-[#0a84ff]/60 bg-[#0a84ff]/18 text-[#f5f5f7]"
                       : "border-white/[0.1] bg-[#262629] text-[#e5e5ea] active:bg-[#2f2f33]"
@@ -1426,6 +1416,20 @@ export function PresetsWorkspace({
                 >
                   <CheckSquare className={`size-4 ${selectMode ? "text-[#409cff]" : "text-[#98989f]"}`} />
                   <span>{selectMode ? "Done" : "Select"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  aria-label={isListLayout ? "Switch to grid view" : "Switch to list view"}
+                  onClick={() => toggleLayout(pageId)}
+                  className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.1] bg-[#262629] px-3 text-[13.5px] font-medium text-[#e5e5ea] transition-colors active:bg-[#2f2f33]"
+                >
+                  {isListLayout ? (
+                    <Grid2x2 className="size-4 text-[#98989f]" />
+                  ) : (
+                    <List className="size-4 text-[#98989f]" />
+                  )}
+                  <span>{isListLayout ? "Grid" : "List"}</span>
                 </button>
 
                 <button
