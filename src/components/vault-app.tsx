@@ -33,7 +33,7 @@ export function VaultApp() {
         <p
           role="status"
           className={`fixed left-1/2 z-50 w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 rounded-2xl border border-line px-4 py-3 text-sm ${
-            screen.name === "preset" ? "bottom-20 sm:bottom-5" : "bottom-5"
+            screen.name === "preset" || screen.name === "presets" ? "bottom-20 lg:bottom-5" : "bottom-5"
           } ${notice.error ? "bg-danger text-paper" : "bg-paper text-ink"}`}
         >
           {notice.text}
@@ -52,15 +52,17 @@ function Library() {
 
   return (
     <div
-      className={`app-shell flex min-h-screen w-full flex-col ${
-        mode === "presets" ? "px-3.5 pt-3 pb-8 sm:px-7 sm:pt-5 sm:pb-6" : "px-5 pt-5 pb-28 sm:px-7"
+      className={`flex min-h-screen w-full flex-col ${
+        mode === "presets"
+          ? "px-3 pt-2.5 pb-0 lg:px-7 lg:pt-5 lg:pb-6"
+          : "app-shell px-5 pt-5 pb-28 sm:px-7"
       }`}
     >
       <header
-        className={`app-header flex border-b border-line ${
+        className={`app-header border-b border-line ${
           mode === "presets"
-            ? "flex-row items-center justify-between gap-3 pb-3 sm:items-end sm:pb-5"
-            : "flex-col gap-4 pb-5 sm:flex-row sm:items-end sm:justify-between"
+            ? "hidden flex-row items-end justify-between gap-3 pb-5 lg:flex"
+            : "flex flex-col gap-4 pb-5 sm:flex-row sm:items-end sm:justify-between"
         }`}
       >
         <h1 className="font-display truncate text-4xl leading-none">Prompt Vault</h1>

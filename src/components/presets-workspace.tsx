@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -7,6 +8,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowLeft,
   ArrowUpDown,
@@ -14,6 +16,7 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Copy,
   Download,
   FileText,
@@ -164,6 +167,7 @@ export function PresetsWorkspace({
   const [browseAll, setBrowseAll] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>("starred");
+  const [mobileDockOpen, setMobileDockOpen] = useState(false);
   const [mobileFoldersOpen, setMobileFoldersOpen] = useState(false);
   const [mobileOptionsOpen, setMobileOptionsOpen] = useState(false);
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
@@ -264,6 +268,15 @@ export function PresetsWorkspace({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  useEffect(() => {
+    if (!mobileDockOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileDockOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileDockOpen]);
 
   useEffect(() => {
     return () => {
@@ -648,7 +661,7 @@ export function PresetsWorkspace({
   );
 
   return (
-    <div className="presets-studio mt-3 flex flex-1 flex-col lg:mt-4 lg:min-h-[calc(100dvh-116px)] lg:flex-row lg:overflow-hidden lg:rounded-2xl lg:border lg:border-white/[0.09] lg:bg-[#18181a]">
+    <div className="presets-studio mt-0 flex flex-1 flex-col lg:mt-4 lg:min-h-[calc(100dvh-116px)] lg:flex-row lg:overflow-hidden lg:rounded-2xl lg:border lg:border-white/[0.09] lg:bg-[#18181a]">
       {/* Desktop Left Sidebar */}
       <aside
         aria-label="Preset folders and views"
@@ -659,140 +672,6 @@ export function PresetsWorkspace({
 
       {/* Main Content Canvas */}
       <div className="flex min-w-0 flex-1 flex-col lg:bg-[#18181a]">
-        {/* ================================================================= */}
-        {/* MOBILE HEADER & COMPACT 2-ROW CONTROLS (< lg, iPhone 15+ tuned)   */}
-        {/* ================================================================= */}
-        <div className="space-y-2.5 pb-3 lg:hidden">
-          {/* Optional Parent Back Bar when inside a subfolder */}
-          {currentFolder && !browseAll ? (
-            <div className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => openFolder(currentFolder.parentId ?? null, false)}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-1 text-[13px] font-medium text-[#0a84ff] active:opacity-75"
-              >
-                <ArrowLeft className="size-4" />
-                <span className="max-w-[220px] truncate">
-                  {parentFolder ? parentFolder.name : "Main presets"}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setMobileOptionsOpen(true)}
-                className="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2 text-xs font-medium text-[#98989f] active:bg-white/[0.06]"
-              >
-                <span>Folder options</span>
-              </button>
-            </div>
-          ) : null}
-
-          {/* Row 1: Folder Picker + New Folder + Primary New Preset (all 44px touch targets) */}
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setMobileFoldersOpen(true)}
-              aria-label="Switch folder or view"
-              className="flex h-11 min-w-0 flex-1 items-center justify-between gap-2 rounded-xl border border-white/[0.1] bg-[#242426] px-3 text-left active:bg-[#2c2c2e]"
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                {currentFolder && !browseAll ? (
-                  <FolderOpen className="size-4 shrink-0 text-[#f5c542]" />
-                ) : starredOnly && browseAll ? (
-                  <Star className="size-4 shrink-0 fill-[#f5c542] text-[#f5c542]" />
-                ) : (
-                  <Layers className="size-4 shrink-0 text-[#0a84ff]" />
-                )}
-                <span className="truncate text-[15px] font-semibold text-[#f5f5f7]">{workspaceTitle}</span>
-              </span>
-              <span className="flex shrink-0 items-center gap-1 text-xs tabular-nums text-[#8e8e93]">
-                <span>{scopedPresets.length}</span>
-                <ChevronDown className="size-4 text-[#8e8e93]" />
-              </span>
-            </button>
-
-            <button
-              type="button"
-              aria-label="New folder"
-              onClick={() => setFolderDialog({ mode: "new", parentId: browseAll ? null : folderId })}
-              className="grid size-11 shrink-0 place-items-center rounded-xl border border-white/[0.1] bg-[#242426] text-[#f5c542] active:bg-[#2c2c2e]"
-            >
-              <FolderPlus className="size-5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setEditorState({ mode: "new" })}
-              className="inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0a84ff] px-3.5 text-[14px] font-semibold text-white active:bg-[#2994ff]"
-            >
-              <Plus className="size-4 stroke-[2.5]" />
-              <span>New</span>
-            </button>
-          </div>
-
-          {/* Row 2: Search + Starred Filter + Grid/List + Sort & Options Sheet (all 44px touch targets) */}
-          <div className="flex items-center gap-2">
-            <div className="relative min-w-0 flex-1">
-              <Search
-                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#8e8e93]"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder="Search presets…"
-                aria-label="Search presets"
-                className="h-11 w-full rounded-xl border border-white/[0.1] bg-[#242426] pr-9 pl-9 text-base text-[#f5f5f7] placeholder:text-[#7c7c82] focus:border-[#0a84ff]/70 focus:outline-none"
-              />
-              {searchQuery ? (
-                <button
-                  type="button"
-                  aria-label="Clear search"
-                  onClick={() => setSearchQuery("")}
-                  className="absolute top-1/2 right-1.5 grid size-8 -translate-y-1/2 place-items-center rounded-lg text-[#98989f] active:bg-white/[0.08]"
-                >
-                  <X className="size-4" />
-                </button>
-              ) : null}
-            </div>
-
-            <button
-              type="button"
-              aria-label={starredOnly ? "Show all presets" : "Show starred only"}
-              aria-pressed={starredOnly}
-              onClick={toggleStarredOnly}
-              className={`grid size-11 shrink-0 place-items-center rounded-xl border transition-colors ${
-                starredOnly
-                  ? "border-[#f5c542]/50 bg-[#f5c542]/15 text-[#f5c542]"
-                  : "border-white/[0.1] bg-[#242426] text-[#c7c7cc] active:bg-[#2c2c2e]"
-              }`}
-            >
-              <Star className={`size-4 ${starredOnly ? "fill-current" : ""}`} />
-            </button>
-
-            <button
-              type="button"
-              aria-label={isListLayout ? "Switch to grid view" : "Switch to list view"}
-              onClick={() => toggleLayout(pageId)}
-              className="grid size-11 shrink-0 place-items-center rounded-xl border border-white/[0.1] bg-[#242426] text-[#c7c7cc] active:bg-[#2c2c2e]"
-            >
-              {isListLayout ? <Grid2x2 className="size-4" /> : <List className="size-4" />}
-            </button>
-
-            <button
-              type="button"
-              aria-label="Sort and view options"
-              onClick={() => setMobileOptionsOpen(true)}
-              className={`grid size-11 shrink-0 place-items-center rounded-xl border transition-colors ${
-                hasCustomOptions
-                  ? "border-[#0a84ff]/55 bg-[#0a84ff]/15 text-[#409cff]"
-                  : "border-white/[0.1] bg-[#242426] text-[#c7c7cc] active:bg-[#2c2c2e]"
-              }`}
-            >
-              <SlidersHorizontal className="size-4" />
-            </button>
-          </div>
-        </div>
 
         {/* ================================================================= */}
         {/* DESKTOP HEADER & TOOLBAR (lg and up)                              */}
@@ -1114,8 +993,8 @@ export function PresetsWorkspace({
         {/* MAIN SCROLLABLE CONTENT AREA                                      */}
         {/* ================================================================= */}
         <div
-          className={`min-h-0 flex-1 overflow-y-auto pt-1 lg:px-6 lg:py-5 ${
-            selectMode ? "pb-28 lg:pb-5" : "pb-6"
+          className={`min-h-0 flex-1 overflow-y-auto pt-0 lg:px-6 lg:py-5 ${
+            selectMode ? "pb-44 lg:pb-5" : "pb-24 lg:pb-5"
           }`}
         >
           {/* Subfolders Section */}
@@ -1147,7 +1026,7 @@ export function PresetsWorkspace({
           {/* Presets Section */}
           {visiblePresets.length > 0 ? (
             <section aria-label="Preset cards">
-              <div className="mb-2.5 flex items-center justify-between">
+              <div className="mb-2.5 flex items-center justify-between gap-2">
                 <h3 className="text-xs font-semibold tracking-wide text-[#98989f]">
                   Presets{" "}
                   <span className="font-normal tabular-nums text-[#7c7c82]">
@@ -1157,18 +1036,29 @@ export function PresetsWorkspace({
                       : ""}
                   </span>
                 </h3>
-                {hasActiveFilters ? (
+                <div className="flex items-center gap-2">
+                  {hasActiveFilters ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery("");
+                        if (starredOnly) toggleStarredOnly();
+                      }}
+                      className="text-xs font-medium text-[#0a84ff] hover:text-[#409cff]"
+                    >
+                      Reset filters
+                    </button>
+                  ) : null}
                   <button
                     type="button"
-                    onClick={() => {
-                      setSearchQuery("");
-                      if (starredOnly) toggleStarredOnly();
-                    }}
-                    className="text-xs font-medium text-[#0a84ff] hover:text-[#409cff]"
+                    aria-label={isListLayout ? "Switch to grid view" : "Switch to list view"}
+                    onClick={() => toggleLayout(pageId)}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#242426] px-2.5 text-xs font-medium text-[#c7c7cc] active:bg-[#2c2c2e] lg:hidden"
                   >
-                    Reset filters
+                    {isListLayout ? <Grid2x2 className="size-3.5" /> : <List className="size-3.5" />}
+                    <span>{isListLayout ? "Grid" : "List"}</span>
                   </button>
-                ) : null}
+                </div>
               </div>
 
               {!isListLayout ? (
@@ -1299,68 +1189,317 @@ export function PresetsWorkspace({
       </div>
 
       {/* ================================================================= */}
-      {/* MOBILE FLOATING THUMB-ZONE BATCH SELECTION BAR (< lg)             */}
+      {/* MOBILE EDGE-TO-EDGE BOTTOM FOOTER BAR + SLIDE-UP MENU (< lg)      */}
       {/* ================================================================= */}
-      {selectMode ? (
-        <div className="fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 rounded-2xl border border-[#0a84ff]/40 bg-[#222225]/95 p-3 shadow-2xl backdrop-blur-md lg:hidden">
-          <div className="mb-2.5 flex items-center justify-between gap-2 px-0.5 text-xs">
-            <span className="font-semibold tabular-nums text-[#f5f5f7]">
-              {selectedInViewCount} of {visiblePresets.length} selected
-            </span>
-            <div className="flex items-center gap-3">
+      <div
+        aria-hidden={!mobileDockOpen}
+        onClick={() => setMobileDockOpen(false)}
+        className={`fixed inset-0 z-30 bg-black/55 backdrop-blur-[2px] transition-opacity duration-200 lg:hidden ${
+          mobileDockOpen ? "opacity-100" : "pointer-events-none opacity-0"
+        }`}
+      />
+
+      <footer className="fixed inset-x-0 bottom-0 z-40 flex flex-col lg:hidden">
+        {/* Docked Batch Selection Strip when Select Mode is active and menu is closed */}
+        {selectMode && !mobileDockOpen ? (
+          <div className="border-t border-[#0a84ff]/35 bg-[#1f2026]/95 px-3.5 py-2.5 shadow-[0_-8px_24px_rgba(0,0,0,0.35)] backdrop-blur-xl">
+            <div className="mb-2 flex items-center justify-between gap-2 px-0.5 text-xs">
+              <span className="font-semibold tabular-nums text-[#f5f5f7]">
+                {selectedInViewCount} of {visiblePresets.length} selected
+              </span>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  disabled={!visiblePresetIds.length}
+                  onClick={() => setSelected(allVisibleSelected ? [] : visiblePresetIds)}
+                  className="font-medium text-[#409cff] disabled:opacity-40"
+                >
+                  {allVisibleSelected ? "Clear" : "Select all"}
+                </button>
+                <button type="button" onClick={toggleSelect} className="font-medium text-[#98989f]">
+                  Done
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
-                disabled={!visiblePresetIds.length}
-                onClick={() => setSelected(allVisibleSelected ? [] : visiblePresetIds)}
-                className="font-medium text-[#409cff] disabled:opacity-40"
+                disabled={!selected.length}
+                onClick={() => void handleBatchStar(true)}
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-white/[0.12] bg-[#2c2c30] text-xs font-medium text-[#f5f5f7] disabled:opacity-40"
               >
-                {allVisibleSelected ? "Clear" : "Select all"}
+                <Star className="size-3.5 text-[#f5c542]" />
+                <span>Star</span>
               </button>
               <button
                 type="button"
-                onClick={toggleSelect}
-                className="font-medium text-[#98989f]"
+                disabled={!selected.length}
+                onClick={() =>
+                  setMoveDialog({
+                    ids: selected,
+                    label: `${selected.length} preset${selected.length === 1 ? "" : "s"}`,
+                  })
+                }
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-white/[0.12] bg-[#2c2c30] text-xs font-medium text-[#f5f5f7] disabled:opacity-40"
               >
-                Done
+                <FolderInput className="size-3.5 text-[#0a84ff]" />
+                <span>Move</span>
+              </button>
+              <button
+                type="button"
+                disabled={!selected.length}
+                onClick={requestDeleteSelected}
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#ff453a]/35 bg-[#ff453a]/15 text-xs font-medium text-[#ff6961] disabled:opacity-40"
+              >
+                <Trash2 className="size-3.5" />
+                <span>Delete</span>
               </button>
             </div>
           </div>
-          <div className="grid grid-cols-3 gap-2">
-            <button
-              type="button"
-              disabled={!selected.length}
-              onClick={() => void handleBatchStar(true)}
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-white/[0.12] bg-[#2c2c30] text-xs font-medium text-[#f5f5f7] disabled:opacity-40"
-            >
-              <Star className="size-3.5 text-[#f5c542]" />
-              <span>Star</span>
-            </button>
-            <button
-              type="button"
-              disabled={!selected.length}
-              onClick={() =>
-                setMoveDialog({
-                  ids: selected,
-                  label: `${selected.length} preset${selected.length === 1 ? "" : "s"}`,
-                })
-              }
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-white/[0.12] bg-[#2c2c30] text-xs font-medium text-[#f5f5f7] disabled:opacity-40"
-            >
-              <FolderInput className="size-3.5 text-[#0a84ff]" />
-              <span>Move</span>
-            </button>
-            <button
-              type="button"
-              disabled={!selected.length}
-              onClick={requestDeleteSelected}
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#ff453a]/35 bg-[#ff453a]/15 text-xs font-medium text-[#ff6961] disabled:opacity-40"
-            >
-              <Trash2 className="size-3.5" />
-              <span>Delete</span>
-            </button>
+        ) : null}
+
+        {/* Slide-Up Menu Drawer (slides smoothly upward above the bottom footer bar) */}
+        <div
+          id="mobile-presets-drawer"
+          aria-hidden={!mobileDockOpen}
+          className={`grid transition-[grid-template-rows,opacity,visibility] duration-250 ease-out ${
+            mobileDockOpen
+              ? "visible grid-rows-[1fr] opacity-100"
+              : "invisible pointer-events-none grid-rows-[0fr] opacity-0"
+          }`}
+        >
+          <div className="min-h-0 overflow-hidden">
+            <div className="space-y-3 rounded-t-2xl border-t border-white/[0.14] bg-[#1e1e21]/98 px-3.5 pt-3.5 pb-3.5 shadow-[0_-18px_42px_rgba(0,0,0,0.55)] backdrop-blur-xl">
+              {/* Brand & Tab Switcher (Prompt Vault | Library | Presets) */}
+              <div className="flex items-center justify-between gap-3 border-b border-white/[0.1] pb-3">
+                <h1 className="truncate text-[22px] leading-none font-semibold tracking-[-0.03em] text-[#f5f5f7]">
+                  Prompt Vault
+                </h1>
+                <div className="flex shrink-0 items-center gap-1.5" role="tablist">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={false}
+                    onClick={() => {
+                      setMobileDockOpen(false);
+                      setScreen({ name: "vault" });
+                    }}
+                    className="h-9 rounded-[11px] border border-transparent px-3.5 text-sm font-semibold text-[#98989f] active:bg-white/[0.06] active:text-[#f5f5f7]"
+                  >
+                    Library
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={true}
+                    onClick={() => setMobileDockOpen(false)}
+                    className="h-9 rounded-[11px] border border-[#0a84ff]/45 bg-[#0a84ff]/16 px-3.5 text-sm font-semibold text-white"
+                  >
+                    Presets
+                  </button>
+                </div>
+              </div>
+
+              {/* Optional Parent Back Bar when inside a subfolder */}
+              {currentFolder && !browseAll ? (
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openFolder(currentFolder.parentId ?? null, false);
+                      setMobileDockOpen(false);
+                    }}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-1 text-[13px] font-medium text-[#0a84ff] active:opacity-75"
+                  >
+                    <ArrowLeft className="size-4" />
+                    <span className="max-w-[220px] truncate">
+                      {parentFolder ? parentFolder.name : "Main presets"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileDockOpen(false);
+                      setMobileOptionsOpen(true);
+                    }}
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2 text-xs font-medium text-[#98989f] active:bg-white/[0.06]"
+                  >
+                    <span>Folder options</span>
+                  </button>
+                </div>
+              ) : null}
+
+              {/* Row 1: Folder Picker + New Folder + Primary New Preset */}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileDockOpen(false);
+                    setMobileFoldersOpen(true);
+                  }}
+                  aria-label="Switch folder or view"
+                  className="flex h-11 min-w-0 flex-1 items-center justify-between gap-2 rounded-xl border border-white/[0.1] bg-[#262629] px-3 text-left active:bg-[#2f2f33]"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    {currentFolder && !browseAll ? (
+                      <FolderOpen className="size-4 shrink-0 text-[#f5c542]" />
+                    ) : starredOnly && browseAll ? (
+                      <Star className="size-4 shrink-0 fill-[#f5c542] text-[#f5c542]" />
+                    ) : (
+                      <Layers className="size-4 shrink-0 text-[#0a84ff]" />
+                    )}
+                    <span className="truncate text-[15px] font-semibold text-[#f5f5f7]">{workspaceTitle}</span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1 text-xs tabular-nums text-[#8e8e93]">
+                    <span>{scopedPresets.length}</span>
+                    <ChevronDown className="size-4 text-[#8e8e93]" />
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  aria-label="New folder"
+                  onClick={() => {
+                    setMobileDockOpen(false);
+                    setFolderDialog({ mode: "new", parentId: browseAll ? null : folderId });
+                  }}
+                  className="grid size-11 shrink-0 place-items-center rounded-xl border border-white/[0.1] bg-[#262629] text-[#f5c542] active:bg-[#2f2f33]"
+                >
+                  <FolderPlus className="size-5" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileDockOpen(false);
+                    setEditorState({ mode: "new" });
+                  }}
+                  className="inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#0a84ff] px-3.5 text-[14px] font-semibold text-white active:bg-[#2994ff]"
+                >
+                  <Plus className="size-4 stroke-[2.5]" />
+                  <span>New</span>
+                </button>
+              </div>
+
+              {/* Row 2: Search + Select + Starred Filter + Sort & Options */}
+              <div className="flex items-center gap-1.5">
+                <div className="relative min-w-0 flex-1">
+                  <Search
+                    className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#8e8e93]"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(event) => setSearchQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") setMobileDockOpen(false);
+                    }}
+                    placeholder="Search…"
+                    aria-label="Search presets"
+                    className="h-11 w-full rounded-xl border border-white/[0.1] bg-[#262629] pr-8 pl-9 text-base text-[#f5f5f7] placeholder:text-[#7c7c82] focus:border-[#0a84ff]/70 focus:outline-none"
+                  />
+                  {searchQuery ? (
+                    <button
+                      type="button"
+                      aria-label="Clear search"
+                      onClick={() => setSearchQuery("")}
+                      className="absolute top-1/2 right-1.5 grid size-8 -translate-y-1/2 place-items-center rounded-lg text-[#98989f] active:bg-white/[0.08]"
+                    >
+                      <X className="size-4" />
+                    </button>
+                  ) : null}
+                </div>
+
+                <button
+                  type="button"
+                  aria-pressed={selectMode}
+                  onClick={() => {
+                    toggleSelect();
+                    setMobileDockOpen(false);
+                  }}
+                  className={`inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-[13px] font-medium transition-colors ${
+                    selectMode
+                      ? "border-[#0a84ff]/60 bg-[#0a84ff]/18 text-[#f5f5f7]"
+                      : "border-white/[0.1] bg-[#262629] text-[#e5e5ea] active:bg-[#2f2f33]"
+                  }`}
+                >
+                  <CheckSquare className={`size-4 ${selectMode ? "text-[#409cff]" : "text-[#98989f]"}`} />
+                  <span>{selectMode ? "Done" : "Select"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  aria-label={starredOnly ? "Show all presets" : "Show starred only"}
+                  aria-pressed={starredOnly}
+                  onClick={toggleStarredOnly}
+                  className={`grid size-11 shrink-0 place-items-center rounded-xl border transition-colors ${
+                    starredOnly
+                      ? "border-[#f5c542]/50 bg-[#f5c542]/15 text-[#f5c542]"
+                      : "border-white/[0.1] bg-[#262629] text-[#c7c7cc] active:bg-[#2f2f33]"
+                  }`}
+                >
+                  <Star className={`size-4 ${starredOnly ? "fill-current" : ""}`} />
+                </button>
+
+                <button
+                  type="button"
+                  aria-label="Sort and view options"
+                  onClick={() => {
+                    setMobileDockOpen(false);
+                    setMobileOptionsOpen(true);
+                  }}
+                  className={`grid size-11 shrink-0 place-items-center rounded-xl border transition-colors ${
+                    hasCustomOptions
+                      ? "border-[#0a84ff]/55 bg-[#0a84ff]/15 text-[#409cff]"
+                      : "border-white/[0.1] bg-[#262629] text-[#c7c7cc] active:bg-[#2f2f33]"
+                  }`}
+                >
+                  <SlidersHorizontal className="size-4" />
+                </button>
+              </div>
+            </div>
           </div>
         </div>
-      ) : null}
+
+        {/* Edge-to-Edge Bottom Footer Trigger Bar */}
+        <button
+          type="button"
+          aria-expanded={mobileDockOpen}
+          aria-controls="mobile-presets-drawer"
+          onClick={() => setMobileDockOpen((prev) => !prev)}
+          className="flex w-full flex-col border-t border-white/[0.12] bg-[#1c1c1e]/95 px-4 pt-2 pb-[max(0.7rem,env(safe-area-inset-bottom))] text-left backdrop-blur-xl transition-colors active:bg-[#252528]"
+        >
+          <span
+            aria-hidden="true"
+            className="mx-auto mb-1.5 h-1 w-9 rounded-full bg-white/22"
+          />
+          <span className="flex w-full items-center justify-between gap-3">
+            <span className="flex min-w-0 items-center gap-2">
+              {currentFolder && !browseAll ? (
+                <FolderOpen className="size-4 shrink-0 text-[#f5c542]" />
+              ) : starredOnly && browseAll ? (
+                <Star className="size-4 shrink-0 fill-[#f5c542] text-[#f5c542]" />
+              ) : (
+                <Layers className="size-4 shrink-0 text-[#0a84ff]" />
+              )}
+              <span className="truncate text-[14.5px] font-semibold text-[#f5f5f7]">{workspaceTitle}</span>
+              <span className="shrink-0 text-xs tabular-nums text-[#8e8e93]">{scopedPresets.length}</span>
+              {hasActiveFilters ? (
+                <span className="size-1.5 shrink-0 rounded-full bg-[#0a84ff]" aria-label="Filters active" />
+              ) : null}
+            </span>
+            <span className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-[#98989f]">
+              <span>{mobileDockOpen ? "Close" : "Menu"}</span>
+              <ChevronUp
+                className={`size-4 text-[#c7c7cc] transition-transform duration-200 ${
+                  mobileDockOpen ? "rotate-180" : ""
+                }`}
+              />
+            </span>
+          </span>
+        </button>
+      </footer>
 
       {/* ================================================================= */}
       {/* MOBILE FOLDERS & VIEWS BOTTOM SHEET (< lg)                        */}
@@ -1901,7 +2040,8 @@ function PresetGridCard({
   onMove: () => void;
   onDelete: () => void;
 }) {
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [desktopMenuOpen, setDesktopMenuOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const shot =
     preset.thumbnail?.posterDataUrl ||
     (preset.thumbnail?.type?.startsWith("image/") ? preset.thumbnail.dataUrl : "");
@@ -2038,8 +2178,8 @@ function PresetGridCard({
             {!selectMode ? (
               <div className="hidden lg:block">
                 <ActionMenu
-                  open={menuOpen}
-                  onOpenChange={setMenuOpen}
+                  open={desktopMenuOpen}
+                  onOpenChange={setDesktopMenuOpen}
                   triggerClassName="grid size-7 shrink-0 -mr-1 -mt-0.5 place-items-center rounded-md text-[#8e8e93] hover:bg-white/[0.08] hover:text-[#f5f5f7]"
                   items={[
                     {
@@ -2090,8 +2230,8 @@ function PresetGridCard({
               <Star className={`size-4 ${preset.starred ? "fill-current" : ""}`} />
             </button>
             <ActionMenu
-              open={menuOpen}
-              onOpenChange={setMenuOpen}
+              open={mobileMenuOpen}
+              onOpenChange={setMobileMenuOpen}
               triggerClassName="grid size-8 shrink-0 place-items-center rounded-lg text-[#8e8e93] active:bg-white/[0.08] active:text-[#f5f5f7]"
               items={[
                 { label: "Edit preset", icon: <Pencil className="size-3.5" />, onSelect: onEdit },
@@ -2301,28 +2441,70 @@ function ActionMenu({
   triggerClassName: string;
   items: Array<{ label: string; icon: ReactNode; onSelect: () => void; danger?: boolean }>;
 }) {
-  const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{ top: number; left: number; openUp: boolean } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setCoords(null);
+      return;
+    }
+    const updatePosition = () => {
+      const btn = triggerRef.current;
+      if (!btn) return;
+      const rect = btn.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) {
+        setCoords(null);
+        return;
+      }
+      const menuWidth = 192;
+      const estimatedHeight = items.length * 40 + 14;
+      const bottomMargin = window.innerWidth < 1024 ? 72 : 8;
+      const spaceBelow = window.innerHeight - bottomMargin - rect.bottom;
+      const openUp = spaceBelow < estimatedHeight + 12 && rect.top > estimatedHeight + 12;
+      const left = Math.min(
+        Math.max(8, rect.right - menuWidth),
+        window.innerWidth - menuWidth - 8,
+      );
+      const top = openUp
+        ? Math.max(8, rect.top - estimatedHeight - 6)
+        : Math.min(window.innerHeight - bottomMargin - estimatedHeight, rect.bottom + 6);
+      setCoords({ top, left, openUp });
+    };
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    return () => window.removeEventListener("resize", updatePosition);
+  }, [open, items.length]);
 
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
-      if (containerRef.current?.contains(event.target as Node)) return;
+      const target = event.target as Node;
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
       onOpenChange(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") onOpenChange(false);
     };
+    const onScroll = (event: Event) => {
+      if (menuRef.current?.contains(event.target as Node)) return;
+      onOpenChange(false);
+    };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", onScroll, true);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", onScroll, true);
     };
   }, [open, onOpenChange]);
 
   return (
-    <div ref={containerRef} className="relative">
+    <div className="relative">
       <button
+        ref={triggerRef}
         type="button"
         aria-label="More actions"
         aria-expanded={open}
@@ -2335,33 +2517,38 @@ function ActionMenu({
       >
         <MoreHorizontal className="size-4" />
       </button>
-      {open ? (
-        <div
-          role="menu"
-          onClick={(event) => event.stopPropagation()}
-          className="absolute top-full right-0 z-40 mt-1 w-48 rounded-xl border border-white/[0.12] bg-[#2a2a2d] p-1 shadow-2xl"
-        >
-          {items.map((item) => (
-            <button
-              key={item.label}
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                onOpenChange(false);
-                item.onSelect();
-              }}
-              className={`flex min-h-[38px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium transition-colors sm:min-h-[32px] sm:text-xs ${
-                item.danger
-                  ? "text-[#ff6961] hover:bg-[#ff453a]/15"
-                  : "text-[#e5e5ea] hover:bg-white/[0.08]"
-              }`}
+      {open && coords && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              ref={menuRef}
+              role="menu"
+              style={{ top: `${coords.top}px`, left: `${coords.left}px` }}
+              onClick={(event) => event.stopPropagation()}
+              className="fixed z-[60] w-48 rounded-xl border border-white/[0.14] bg-[#2a2a2d] p-1 shadow-2xl"
             >
-              {item.icon}
-              <span>{item.label}</span>
-            </button>
-          ))}
-        </div>
-      ) : null}
+              {items.map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onOpenChange(false);
+                    item.onSelect();
+                  }}
+                  className={`flex min-h-[38px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium transition-colors sm:min-h-[34px] sm:text-xs ${
+                    item.danger
+                      ? "text-[#ff6961] hover:bg-[#ff453a]/15"
+                      : "text-[#e5e5ea] hover:bg-white/[0.08]"
+                  }`}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                </button>
+              ))}
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }
