@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { getBlob } from "@/lib/vault/db";
 import { allCards, useVault } from "@/lib/vault/store";
 import type { VaultItem } from "@/lib/vault/types";
-import { Check, Copy, Image as ImageIcon, ImagePlus, Star } from "lucide-react";
+import { Copy, Image as ImageIcon, ImagePlus } from "lucide-react";
+import { PresetDetailView } from "./preset-detail-view";
 import { PresetsWorkspace } from "./presets-workspace";
 
 export function VaultApp() {
@@ -26,12 +27,14 @@ export function VaultApp() {
   return (
     <div className="min-h-screen bg-bg text-fg">
       {screen.name === "card" ? <CardDetail id={screen.id} /> : null}
-      {screen.name === "preset" ? <PresetDetail id={screen.id} /> : null}
+      {screen.name === "preset" ? <PresetDetailView id={screen.id} /> : null}
       {screen.name === "vault" || screen.name === "presets" ? <Library /> : null}
       {notice ? (
         <p
           role="status"
-          className={`fixed bottom-5 left-1/2 z-50 w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 rounded-2xl border border-line px-4 py-3 text-sm ${notice.error ? "bg-danger text-paper" : "bg-paper text-ink"}`}
+          className={`fixed left-1/2 z-50 w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 rounded-2xl border border-line px-4 py-3 text-sm ${
+            screen.name === "preset" ? "bottom-20 sm:bottom-5" : "bottom-5"
+          } ${notice.error ? "bg-danger text-paper" : "bg-paper text-ink"}`}
         >
           {notice.text}
         </p>
@@ -49,11 +52,19 @@ function Library() {
 
   return (
     <div
-      className={`app-shell flex min-h-screen w-full flex-col px-5 pt-5 sm:px-7 ${mode === "presets" ? "pb-6" : "pb-28"}`}
+      className={`app-shell flex min-h-screen w-full flex-col ${
+        mode === "presets" ? "px-3.5 pt-3 pb-8 sm:px-7 sm:pt-5 sm:pb-6" : "px-5 pt-5 pb-28 sm:px-7"
+      }`}
     >
-      <header className="app-header flex flex-col gap-4 border-b border-line pb-5 sm:flex-row sm:items-end sm:justify-between">
-        <h1 className="font-display text-4xl leading-none">Prompt Vault</h1>
-        <div className="flex gap-1" role="tablist">
+      <header
+        className={`app-header flex border-b border-line ${
+          mode === "presets"
+            ? "flex-row items-center justify-between gap-3 pb-3 sm:items-end sm:pb-5"
+            : "flex-col gap-4 pb-5 sm:flex-row sm:items-end sm:justify-between"
+        }`}
+      >
+        <h1 className="font-display truncate text-4xl leading-none">Prompt Vault</h1>
+        <div className="flex shrink-0 gap-1" role="tablist">
           <Tab active={mode === "vault"} onClick={() => setScreen({ name: "vault" })}>
             Library
           </Tab>
@@ -485,224 +496,7 @@ function CardDetail({ id }: { id: string }) {
 
 
 
-function copyPromptText(text: string) {
-  if (navigator.clipboard?.writeText) {
-    return navigator.clipboard.writeText(text).then(
-      () => true,
-      () => copyPromptTextFallback(text),
-    );
-  }
-  return Promise.resolve(copyPromptTextFallback(text));
-}
 
-function copyPromptTextFallback(text: string) {
-  const area = document.createElement("textarea");
-  area.value = text;
-  area.setAttribute("readonly", "");
-  area.style.position = "fixed";
-  area.style.top = "0";
-  area.style.left = "0";
-  area.style.opacity = "0";
-  document.body.appendChild(area);
-  area.focus();
-  area.select();
-  let ok = false;
-  try {
-    ok = document.execCommand("copy");
-  } catch {
-    ok = false;
-  }
-  area.remove();
-  return ok;
-}
-
-function PresetDetail({ id }: { id: string }) {
-  const preset = useVault((s) => s.presets.find((entry) => entry.id === id));
-  const folders = useVault((s) => s.folders);
-  const returnTo = useVault((s) => s.returnTo);
-  const goBack = useVault((s) => s.goBack);
-  const updatePreset = useVault((s) => s.updatePreset);
-  const deletePreset = useVault((s) => s.deletePreset);
-  const toast = useVault((s) => s.toast);
-  const [prompt, setPrompt] = useState(preset?.prompt ?? "");
-  const timer = useRef<number | null>(null);
-  const copiedTimer = useRef<number | null>(null);
-  const [copied, setCopied] = useState(false);
-  const frameRef = useRef<HTMLDivElement>(null);
-  const [frameHeight, setFrameHeight] = useState(0);
-  const media = preset?.thumbnail;
-  const poster = media?.posterDataUrl || (media?.type.startsWith("image/") ? media.dataUrl : "");
-
-  useEffect(() => setPrompt(preset?.prompt ?? ""), [preset?.id, preset?.prompt]);
-  useEffect(() => {
-    const node = frameRef.current;
-    if (!node) return;
-    const update = () => setFrameHeight(Math.round(node.getBoundingClientRect().height));
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [preset?.id, poster, media?.type]);
-
-  const backFolder = returnTo?.screen.name === "presets" && returnTo.folderId ? folders.find((folder) => folder.id === returnTo.folderId) : null;
-  const backLabel = backFolder?.name ?? (returnTo?.screen.name === "vault" ? "Library" : returnTo?.screen.name === "presets" ? "Presets" : "Back");
-
-  if (!preset) {
-    return (
-      <main className="px-4 py-8">
-        <button type="button" className="text-sm text-accent" onClick={() => goBack()}>
-          Back
-        </button>
-        <p className="mt-4">Preset not found.</p>
-      </main>
-    );
-  }
-
-  function savePrompt(value: string) {
-    setPrompt(value);
-    if (timer.current) window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => {
-      void updatePreset(preset!.id, { prompt: value });
-    }, 250);
-  }
-
-  return (
-    <main className="mx-auto flex min-h-screen max-w-5xl flex-col px-4 py-6 pb-16 sm:px-8">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <button type="button" className="btn" onClick={() => goBack()}>
-          ← {backLabel}
-        </button>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            aria-pressed={!!preset.starred}
-            className={`btn${preset.starred ? " btn-on" : ""}`}
-            onClick={() => void updatePreset(preset.id, { starred: !preset.starred })}
-          >
-            <Star className={`size-4 ${preset.starred ? "fill-accent text-accent" : ""}`} />
-            {preset.starred ? "Starred" : "Star"}
-          </button>
-          <button
-            type="button"
-            className="btn btn-danger"
-            onClick={() => {
-              if (confirm("Delete this preset?")) void deletePreset(preset.id);
-            }}
-          >
-            Delete
-          </button>
-        </div>
-      </header>
-
-      <div className="mt-8">
-        <TitleEditor title={preset.title} onSave={(title) => void updatePreset(preset.id, { title })} />
-      </div>
-
-      <div className="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <section className="order-2 lg:order-1">
-          <div ref={frameRef} className={`overflow-hidden rounded-2xl bg-surface ring-1 ring-line ${media ? "" : "grid min-h-72 place-items-center"}`}>
-            {media?.type === "video/mp4" ? (
-              <video src={media.dataUrl} poster={poster || undefined} controls loop playsInline className="block h-auto w-full" />
-            ) : poster ? (
-              <img src={poster} alt="" width={media?.width || undefined} height={media?.height || undefined} className="block h-auto w-full" />
-            ) : (
-              <p className="p-8 text-sm text-muted">No media yet.</p>
-            )}
-          </div>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <label className="btn cursor-pointer">
-              {media ? "Replace media" : "Add media"}
-              <input
-                hidden
-                type="file"
-                accept="image/*,video/mp4"
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  event.target.value = "";
-                  if (!file) return;
-                  void import("@/lib/vault/db").then(({ fileToThumbnail }) =>
-                    fileToThumbnail(file)
-                      .then((thumbnail) => updatePreset(preset.id, { thumbnail }))
-                      .catch((reason: unknown) => toast(reason instanceof Error ? reason.message : "Could not read media.", true)),
-                  );
-                }}
-              />
-            </label>
-            {media ? (
-              <button type="button" className="btn btn-danger" onClick={() => void updatePreset(preset.id, { thumbnail: undefined })}>
-                Remove media
-              </button>
-            ) : null}
-          </div>
-        </section>
-        <section className="order-1 flex flex-col lg:order-2">
-          <div className="mb-2 flex items-center justify-between gap-3">
-            <h2 className="text-xs tracking-[0.14em] text-muted uppercase">Prompt</h2>
-            <button
-              type="button"
-              className={`btn${copied ? " btn-primary" : ""}`}
-              onClick={() => {
-                navigator.vibrate?.(15);
-                setCopied(true);
-                if (copiedTimer.current) window.clearTimeout(copiedTimer.current);
-                copiedTimer.current = window.setTimeout(() => setCopied(false), 1400);
-                void copyPromptText(prompt).then((ok) => {
-                  if (!ok) {
-                    setCopied(false);
-                    toast("Could not copy the prompt.", true);
-                    return;
-                  }
-                  toast("Prompt copied.");
-                });
-              }}
-            >
-              {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
-              {copied ? "Prompt copied" : "Copy prompt"}
-            </button>
-          </div>
-          <textarea
-            value={prompt}
-            aria-label="Preset prompt"
-            onChange={(event) => savePrompt(event.target.value)}
-            style={{ "--frame-height": frameHeight ? `${frameHeight}px` : undefined } as CSSProperties}
-            className="prompt-box w-full resize-none overflow-auto rounded-2xl bg-surface p-4 text-base leading-relaxed ring-1 ring-line outline-none"
-          />
-          <p className="mt-2 text-xs text-muted">Edits save as you type.</p>
-        </section>
-      </div>
-    </main>
-  );
-}
-
-function TitleEditor({ title, onSave }: { title: string; onSave: (title: string) => void }) {
-  const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState(title);
-  useEffect(() => setValue(title), [title]);
-  if (!editing) {
-    return (
-      <h1>
-        <button type="button" className="font-display text-left text-4xl leading-none" onClick={() => setEditing(true)}>
-          {title}
-        </button>
-      </h1>
-    );
-  }
-  return (
-    <form
-      className="flex gap-2"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (value.trim()) onSave(value.trim());
-        setEditing(false);
-      }}
-    >
-      <input value={value} onChange={(event) => setValue(event.target.value)} className="h-11 rounded-xl bg-bg px-3 ring-1 ring-line" />
-      <button type="submit" className="h-11 rounded-full bg-accent px-4 text-sm text-ink">
-        Save
-      </button>
-    </form>
-  );
-}
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
