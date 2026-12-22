@@ -561,7 +561,7 @@ export function PresetsWorkspace({
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-0.5 [touch-action:pan-y]">
           {folders.length === 0 ? (
             <div className="mx-1 mt-1 rounded-xl border border-dashed border-white/[0.1] bg-white/[0.015] p-3.5 text-left">
               <p className="text-xs leading-relaxed text-[#98989f]">
@@ -673,13 +673,13 @@ export function PresetsWorkspace({
       {/* Desktop Left Sidebar */}
       <aside
         aria-label="Preset folders and views"
-        className="hidden w-[264px] shrink-0 border-r border-white/[0.08] bg-[#1c1c1e] lg:flex lg:flex-col"
+        className="hidden min-h-0 w-[264px] shrink-0 overflow-hidden border-r border-white/[0.08] bg-[#1c1c1e] lg:flex lg:flex-col"
       >
         {sidebarContent(false)}
       </aside>
 
       {/* Main Content Canvas */}
-      <div className="flex min-w-0 flex-1 flex-col lg:bg-[#18181a]">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden lg:bg-[#18181a]">
 
         {/* ================================================================= */}
         {/* DESKTOP HEADER & TOOLBAR (lg and up)                              */}
@@ -1001,7 +1001,7 @@ export function PresetsWorkspace({
         {/* MAIN SCROLLABLE CONTENT AREA                                      */}
         {/* ================================================================= */}
         <div
-          className={`min-h-0 flex-1 overflow-y-auto pt-0 lg:px-6 lg:py-5 ${
+          className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pt-0 [touch-action:pan-y] lg:px-6 lg:py-5 ${
             selectMode ? "pb-44 lg:pb-5" : "pb-24 lg:pb-5"
           }`}
         >
