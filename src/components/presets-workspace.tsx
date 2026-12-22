@@ -43,6 +43,7 @@ import {
 import { useVault } from "@/lib/vault/store";
 import { cardDepthHandlers } from "@/lib/vault/use-card-depth";
 import type { Folder, Preset, PresetTag, Thumbnail } from "@/lib/vault/types";
+import { CloudAccountMenuSection } from "./cloud-account-menu";
 
 type SortMode = "starred" | "newest" | "oldest" | "title-asc" | "title-desc";
 
@@ -658,6 +659,11 @@ export function PresetsWorkspace({
             <span className="truncate">Export all presets</span>
           </button>
         </div>
+        {isMobileSheet ? (
+          <div className="mt-4 rounded-2xl border border-white/[0.08] bg-[#1a1a1c] p-2">
+            <CloudAccountMenuSection onActionDone={() => setMobileFoldersOpen(false)} />
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -1527,6 +1533,11 @@ export function PresetsWorkspace({
       {mobileOptionsOpen ? (
         <MobileBottomSheet title="View & Options" onClose={() => setMobileOptionsOpen(false)}>
           <div className="space-y-5 px-4 pt-2 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+            {/* Cloud Sync Section */}
+            <div className="rounded-2xl border border-white/[0.08] bg-[#1a1a1c] p-2">
+              <CloudAccountMenuSection onActionDone={() => setMobileOptionsOpen(false)} />
+            </div>
+
             {/* Sort Section */}
             <div>
               <p className="mb-2 px-1 text-[11px] font-medium tracking-wide text-[#8e8e93]">Sort by</p>

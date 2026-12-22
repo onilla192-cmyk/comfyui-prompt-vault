@@ -1,3 +1,4 @@
+import firebaseRulesPlugin from "@firebase/eslint-plugin-security-rules";
 import js from "@eslint/js";
 import prettier from "eslint-config-prettier";
 import reactHooks from "eslint-plugin-react-hooks";
@@ -42,6 +43,7 @@ export default tseslint.config(
       "@typescript-eslint/no-explicit-any": "off",
     },
   },
+  firebaseRulesPlugin.configs["flat/recommended"],
   // Disable rules that conflict with Prettier formatting.
   prettier,
 );

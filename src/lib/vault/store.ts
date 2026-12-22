@@ -1,12 +1,21 @@
+import { onAuthStateChanged } from "firebase/auth";
 import { create } from "zustand";
+import { auth, safeAvatarUrl, signInWithGoogle, signOutFromGoogle } from "../firebase";
+import {
+  loadUserCloudState,
+  syncAllToCloud,
+  toSafeDocId,
+  type ArchivedIds,
+  type CloudUser,
+} from "./cloud-sync";
 import {
   clearBlobs,
+  cleanPreset,
   createCard,
   decodeDataUrl,
   deleteBlobs,
   downloadJson,
   ensureSeed,
-  fileToThumbnail,
   importDatasetRecords,
   isImageOrMp4,
   isVideoMime,
@@ -24,13 +33,57 @@ import {
   validateDatasetFile,
   videoPosterBlob,
   writeDatasets,
-  cleanPreset,
 } from "./db";
 import { UI_KEY, type Dataset, type Folder, type Preset, type Screen, type Thumbnail, type VaultItem } from "./types";
 
 type Notice = { text: string; error?: boolean } | null;
 
+type SyncStatus = "idle" | "loading" | "syncing" | "synced" | "error";
+
 type UiPrefs = { layouts: Record<string, boolean>; starredOnly: boolean };
+
+const AUTO_SYNC_DELAY_MS = 1500;
+
+let bootPromise: Promise<void> | null = null;
+let autoSyncTimer: number | null = null;
+let syncInFlight = false;
+let syncQueued = false;
+let cloudArchived: ArchivedIds = emptyArchived();
+
+function emptyArchived(): ArchivedIds {
+  return {
+    datasets: new Set<string>(),
+    cards: new Set<string>(),
+    presets: new Set<string>(),
+    folders: new Set<string>(),
+  };
+}
+
+function clearAutoSyncTimer() {
+  if (autoSyncTimer !== null) {
+    window.clearTimeout(autoSyncTimer);
+    autoSyncTimer = null;
+  }
+}
+
+function friendlySyncError(reason: unknown): string {
+  const raw = reason instanceof Error ? reason.message : String(reason);
+  if (raw.includes("permission-denied") || raw.includes("Missing or insufficient permissions")) {
+    return "Cloud sync was blocked by account permissions. Please sign in again with a verified Google account.";
+  }
+  if (raw.includes("offline") || raw.includes("network") || raw.includes("unavailable")) {
+    return "You appear to be offline. Changes remain in this window until sync succeeds.";
+  }
+  if (raw.startsWith("{") && raw.includes("\"error\"")) {
+    try {
+      const parsed = JSON.parse(raw) as { error?: string };
+      if (parsed.error) return parsed.error.slice(0, 140);
+    } catch {
+      // fall through
+    }
+  }
+  return "Could not sync right now. Please try again.";
+}
 
 function readPrefs(): UiPrefs {
   try {
@@ -42,8 +95,19 @@ function readPrefs(): UiPrefs {
   }
 }
 
+function scopedKey(cloudUser: CloudUser | null, prefix: string): string {
+  if (!cloudUser) return newId(prefix);
+  return `cloud-${toSafeDocId(cloudUser.uid, "user")}-${newId(prefix)}`;
+}
+
 type State = {
   ready: boolean;
+  authReady: boolean;
+  cloudUser: CloudUser | null;
+  syncStatus: SyncStatus;
+  lastSyncedAt: number | null;
+  syncError: string | null;
+  autoSyncEnabled: boolean;
   notice: Notice;
   screen: Screen;
   folderId: string | null;
@@ -56,6 +120,10 @@ type State = {
   selectMode: boolean;
   selected: string[];
   boot: () => Promise<void>;
+  initAuth: () => () => void;
+  signInGoogle: () => Promise<void>;
+  signOutGoogle: () => Promise<void>;
+  syncNow: () => Promise<void>;
   setScreen: (screen: Screen) => void;
   setFolderId: (folderId: string | null) => void;
   goBack: () => void;
@@ -99,558 +167,1011 @@ function persistPrefs(prefs: UiPrefs) {
   localStorage.setItem(UI_KEY, JSON.stringify(prefs));
 }
 
-export const useVault = create<State>((set, get) => ({
-  ready: false,
-  notice: null,
-  screen: { name: "vault" },
-  folderId: null,
-  returnTo: null,
-  datasets: [],
-  presets: [],
-  folders: [],
-  layouts: {},
-  starredOnly: false,
-  selectMode: false,
-  selected: [],
-  toast: (text, error) => {
-    set({ notice: { text, error } });
-    window.setTimeout(() => {
-      if (get().notice?.text === text) set({ notice: null });
-    }, 3200);
-  },
-  boot: async () => {
-    await migrateLegacyBrowserData();
-    ensureSeed();
-    const prefs = readPrefs();
+export const useVault = create<State>((set, get) => {
+  async function runCloudSync(manual: boolean) {
+    const user = get().cloudUser;
+    if (!user) return;
+    if (syncInFlight) {
+      syncQueued = true;
+      return;
+    }
+    syncInFlight = true;
+    clearAutoSyncTimer();
+    const snapshot = {
+      datasets: get().datasets,
+      presets: get().presets,
+      folders: get().folders,
+    };
+    const archivedSnapshot: ArchivedIds = {
+      datasets: new Set(cloudArchived.datasets),
+      cards: new Set(cloudArchived.cards),
+      presets: new Set(cloudArchived.presets),
+      folders: new Set(cloudArchived.folders),
+    };
+    set({ syncStatus: "syncing", syncError: null });
+    try {
+      const { syncedAt } = await syncAllToCloud(user, snapshot, archivedSnapshot);
+      // Guard against sign-out or account switch while sync was running
+      if (get().cloudUser?.uid !== user.uid) return;
+      for (const id of archivedSnapshot.datasets) cloudArchived.datasets.delete(id);
+      for (const id of archivedSnapshot.cards) cloudArchived.cards.delete(id);
+      for (const id of archivedSnapshot.presets) cloudArchived.presets.delete(id);
+      for (const id of archivedSnapshot.folders) cloudArchived.folders.delete(id);
+      set({
+        syncStatus: "synced",
+        lastSyncedAt: syncedAt,
+        syncError: null,
+        autoSyncEnabled: true,
+      });
+      if (manual) get().toast("Synced to your Google account.");
+    } catch (reason) {
+      if (get().cloudUser?.uid !== user.uid) return;
+      const message = friendlySyncError(reason);
+      set({ syncStatus: "error", syncError: message });
+      if (manual) get().toast(message, true);
+    } finally {
+      syncInFlight = false;
+      if (syncQueued && get().cloudUser?.uid === user.uid) {
+        syncQueued = false;
+        scheduleAutoSync(true);
+      }
+    }
+  }
+
+  function scheduleAutoSync(force = false) {
+    const user = get().cloudUser;
+    if (!user) return;
+    if (!force && !get().autoSyncEnabled) {
+      // Enable auto-sync as soon as the user modifies data while signed in,
+      // keeping all changes isolated inside their Gmail account only.
+      set({ autoSyncEnabled: true, syncStatus: "idle" });
+    }
+    clearAutoSyncTimer();
+    autoSyncTimer = window.setTimeout(() => {
+      autoSyncTimer = null;
+      void runCloudSync(false);
+    }, AUTO_SYNC_DELAY_MS);
+  }
+
+  async function restoreLocalDefault() {
+    clearAutoSyncTimer();
+    syncQueued = false;
+    cloudArchived = emptyArchived();
     const [presets, folders] = await Promise.all([loadPresets(), loadFolders()]);
     set({
-      ready: true,
+      cloudUser: null,
+      authReady: true,
+      syncStatus: "idle",
+      lastSyncedAt: null,
+      syncError: null,
+      autoSyncEnabled: false,
       datasets: readDatasets(),
       presets,
       folders,
-      layouts: prefs.layouts,
-      starredOnly: prefs.starredOnly,
-    });
-  },
-  setScreen: (screen) => {
-    const current = get().screen;
-    const openingDetail = screen.name === "card" || screen.name === "preset";
-    const fromList = current.name === "vault" || current.name === "favorites" || current.name === "presets";
-    set({
-      screen,
-      selectMode: false,
-      selected: [],
-      returnTo: openingDetail && fromList ? { screen: current, folderId: get().folderId } : get().returnTo,
-    });
-  },
-  setFolderId: (folderId) => set({ folderId }),
-  goBack: () => {
-    const back = get().returnTo;
-    if (!back) {
-      const name = get().screen.name === "card" ? "vault" : "presets";
-      set({ screen: { name }, selectMode: false, selected: [] });
-      return;
-    }
-    set({ screen: back.screen, folderId: back.folderId, returnTo: null, selectMode: false, selected: [] });
-  },
-  toggleLayout: (pageId) => {
-    const layouts = { ...get().layouts, [pageId]: !get().layouts[pageId] };
-    persistPrefs({ layouts, starredOnly: get().starredOnly });
-    set({ layouts });
-  },
-  toggleStarredOnly: () => {
-    const starredOnly = !get().starredOnly;
-    persistPrefs({ layouts: get().layouts, starredOnly });
-    set({ starredOnly });
-  },
-  toggleSelect: () => set({ selectMode: !get().selectMode, selected: [] }),
-  toggleSelected: (id) =>
-    set({
-      selected: get().selected.includes(id) ? get().selected.filter((item) => item !== id) : [...get().selected, id],
-    }),
-  setSelected: (ids) => set({ selectMode: true, selected: ids }),
-  importFile: async (file, options) => {
-    const parsed = validateDatasetFile(JSON.parse(await file.text()));
-    const result = await importDatasetRecords({
-      fileName: file.name || "dataset.json",
-      records: parsed,
-      existing: get().datasets,
-      ...options,
-    });
-    set({ datasets: readDatasets() });
-    const summary = `Imported ${result.page.items.length} cards and ${result.images} images. ${result.duplicates} duplicates skipped, ${result.invalid} images skipped.`;
-    get().toast(summary);
-    return summary;
-  },
-  addCard: async (prompt, file) => {
-    const item = await createCard(prompt, file);
-    const current = get().screen;
-    set({
-      datasets: readDatasets(),
-      screen: { name: "card", id: item.id },
-      returnTo:
-        current.name === "vault" || current.name === "favorites" || current.name === "presets"
-          ? { screen: current, folderId: get().folderId }
-          : get().returnTo,
-    });
-    get().toast("Card created.");
-  },
-  updateCardPrompt: (id, prompt) => {
-    const datasets = get().datasets.map((page) => ({
-      ...page,
-      items: page.items.map((item) => (item.id === id ? { ...item, prompt } : item)),
-    }));
-    writeDatasets(datasets);
-    set({ datasets });
-  },
-  updateCardHookedPrompts: (id, hookedPrompts) => {
-    const datasets = get().datasets.map((page) => ({
-      ...page,
-      items: page.items.map((item) => (item.id === id ? { ...item, hookedPrompts } : item)),
-    }));
-    writeDatasets(datasets);
-    set({ datasets });
-  },
-  toggleCardFavorite: (id) => {
-    let nextFavorited = false;
-    const datasets = get().datasets.map((page) => ({
-      ...page,
-      items: page.items.map((item) => {
-        if (item.id !== id) return item;
-        nextFavorited = !item.favorited;
-        if (nextFavorited) return { ...item, favorited: true };
-        const { favorited: _removed, ...rest } = item;
-        return rest;
-      }),
-    }));
-    writeDatasets(datasets);
-    set({ datasets });
-    get().toast(nextFavorited ? "Moved to Favorites." : "Removed from Favorites.");
-  },
-  setCardImage: async (id, file) => {
-    if (!isImageOrMp4(file)) throw new Error("Choose an image or an MP4 video.");
-    if (file.size > 16 * 1024 * 1024) throw new Error("Choose a file smaller than 16 MB.");
-    const target = get()
-      .datasets.flatMap((page) => page.items)
-      .find((item) => item.id === id);
-    if (!target) throw new Error("Card not found.");
-    const hadMedia = target.images.length > 0;
-    const isVideo = isVideoMime(file.type);
-    const removedKeys = target.images.flatMap((image) =>
-      image.posterKey ? [image.cacheKey, image.posterKey] : [image.cacheKey],
-    );
-    const cacheKey = newId("media");
-    await putBlob(cacheKey, file);
-    let posterKey: string | undefined;
-    if (isVideo) {
-      try {
-        const poster = await videoPosterBlob(file);
-        posterKey = newId("poster");
-        await putBlob(posterKey, poster.blob);
-      } catch {
-        posterKey = undefined;
-      }
-    }
-    const nextMedia = {
-      id: newId("ref"),
-      cacheKey,
-      filename: file.name || (isVideo ? "video.mp4" : "image"),
-      mimeType: file.type || "image/png",
-      ...(posterKey ? { posterKey } : {}),
-    };
-    const datasets = get().datasets.map((page) => ({
-      ...page,
-      items: page.items.map((item) => (item.id === id ? { ...item, images: [nextMedia] } : item)),
-    }));
-    writeDatasets(datasets);
-    const stillUsed = new Set(
-      datasets
-        .flatMap((page) => page.items)
-        .flatMap((item) => item.images.flatMap((image) => (image.posterKey ? [image.cacheKey, image.posterKey] : [image.cacheKey]))),
-    );
-    await deleteBlobs(removedKeys.filter((key) => !stillUsed.has(key)));
-    set({ datasets });
-    get().toast(
-      isVideo
-        ? hadMedia
-          ? "Video updated."
-          : "Video added."
-        : hadMedia
-          ? "Image updated."
-          : "Image added.",
-    );
-  },
-  clearCardImage: async (id) => {
-    const target = get()
-      .datasets.flatMap((page) => page.items)
-      .find((item) => item.id === id);
-    if (!target || !target.images.length) return;
-    const wasVideo = isVideoMime(target.images[0]?.mimeType);
-    const removedKeys = target.images.flatMap((image) =>
-      image.posterKey ? [image.cacheKey, image.posterKey] : [image.cacheKey],
-    );
-    const datasets = get().datasets.map((page) => ({
-      ...page,
-      items: page.items.map((item) => (item.id === id ? { ...item, images: [] } : item)),
-    }));
-    writeDatasets(datasets);
-    const stillUsed = new Set(
-      datasets
-        .flatMap((page) => page.items)
-        .flatMap((item) => item.images.flatMap((image) => (image.posterKey ? [image.cacheKey, image.posterKey] : [image.cacheKey]))),
-    );
-    await deleteBlobs(removedKeys.filter((key) => !stillUsed.has(key)));
-    set({ datasets });
-    get().toast(wasVideo ? "Video cleared." : "Image cleared.");
-  },
-  deleteCards: async (ids) => {
-    const idSet = new Set(ids);
-    const removed: VaultItem[] = [];
-    const datasets = get()
-      .datasets.map((page) => ({
-        ...page,
-        items: page.items.filter((item) => {
-          if (!idSet.has(item.id)) return true;
-          removed.push(item);
-          return false;
-        }),
-      }))
-      .filter((page) => page.id === "starters" || page.items.length || page.id === "handmade");
-    const cleaned = datasets.filter((page) => page.items.length > 0);
-    writeDatasets(cleaned);
-    await deleteBlobs(
-      removed.flatMap((item) =>
-        item.images.flatMap((image) => (image.posterKey ? [image.cacheKey, image.posterKey] : [image.cacheKey])),
-      ),
-    );
-    const screen = get().screen;
-    const leaving = screen.name === "card" && idSet.has(screen.id);
-    set({
-      datasets: cleaned,
+      screen: { name: "vault" },
+      folderId: null,
+      returnTo: null,
       selectMode: false,
       selected: [],
     });
-    if (leaving) get().goBack();
-    get().toast(removed.length === 1 ? "Card deleted." : `${removed.length} cards deleted.`);
-  },
-  clearLibrary: async () => {
-    writeDatasets([]);
-    await clearBlobs();
-    set({ datasets: [], screen: { name: "vault" }, selectMode: false, selected: [] });
-    get().toast("Prompt library cleared.");
-  },
-  convertCard: async (id) => {
-    const item = get().datasets.flatMap((page) => page.items).find((entry) => entry.id === id);
-    if (!item) throw new Error("That card is gone.");
-    let title = item.name || item.prompt.trim().split(/\s+/).slice(0, 4).join(" ") || "Vault preset";
-    const titles = new Set(get().presets.map((preset) => preset.title.toLowerCase()));
-    if (titles.has(title.toLowerCase())) title = `${title} copy`;
-    let thumbnail: Thumbnail | undefined;
-    const ref = item.images[0];
-    if (ref) {
-      const { getBlob } = await import("./db");
-      const blob = await getBlob(ref.cacheKey);
-      if (blob) {
-        const readDataUrl = (input: Blob) =>
-          new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => (typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Could not copy the media.")));
-            reader.onerror = () => reject(reader.error);
-            reader.readAsDataURL(input);
+  }
+
+  return {
+    ready: false,
+    authReady: false,
+    cloudUser: null,
+    syncStatus: "idle",
+    lastSyncedAt: null,
+    syncError: null,
+    autoSyncEnabled: false,
+    notice: null,
+    screen: { name: "vault" },
+    folderId: null,
+    returnTo: null,
+    datasets: [],
+    presets: [],
+    folders: [],
+    layouts: {},
+    starredOnly: false,
+    selectMode: false,
+    selected: [],
+    toast: (text, error) => {
+      set({ notice: { text, error } });
+      window.setTimeout(() => {
+        if (get().notice?.text === text) set({ notice: null });
+      }, 3200);
+    },
+    boot: async () => {
+      if (bootPromise) return bootPromise;
+      bootPromise = (async () => {
+        await migrateLegacyBrowserData();
+        ensureSeed();
+        const prefs = readPrefs();
+        const [presets, folders] = await Promise.all([loadPresets(), loadFolders()]);
+        // Never overwrite an already-loaded cloud account view if auth resolved first
+        if (get().cloudUser) {
+          set({
+            ready: true,
+            layouts: prefs.layouts,
+            starredOnly: prefs.starredOnly,
           });
-        const dataUrl = await readDataUrl(blob);
-        let posterDataUrl: string | undefined;
-        if (isVideoMime(ref.mimeType || blob.type) && ref.posterKey) {
-          const posterBlob = await getBlob(ref.posterKey);
-          if (posterBlob) posterDataUrl = await readDataUrl(posterBlob);
+          return;
         }
-        thumbnail = {
-          dataUrl,
-          ...(posterDataUrl ? { posterDataUrl } : {}),
-          width: 0,
-          height: 0,
-          type: blob.type || ref.mimeType,
-          size: blob.size,
-        };
+        set({
+          ready: true,
+          datasets: readDatasets(),
+          presets,
+          folders,
+          layouts: prefs.layouts,
+          starredOnly: prefs.starredOnly,
+        });
+      })();
+      return bootPromise;
+    },
+    initAuth: () => {
+      const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+        void (async () => {
+          await get().boot();
+          if (!firebaseUser) {
+            if (get().cloudUser) {
+              await restoreLocalDefault();
+            } else {
+              set({ authReady: true });
+            }
+            return;
+          }
+
+          const nextUser: CloudUser = {
+            uid: firebaseUser.uid,
+            email: firebaseUser.email || "",
+            displayName: firebaseUser.displayName || firebaseUser.email || "Google user",
+            photoURL: safeAvatarUrl(firebaseUser.photoURL),
+          };
+
+          if (get().cloudUser?.uid === nextUser.uid && (get().syncStatus === "loading" || get().syncStatus === "synced")) {
+            set({ cloudUser: nextUser, authReady: true });
+            return;
+          }
+
+          clearAutoSyncTimer();
+          syncQueued = false;
+          cloudArchived = emptyArchived();
+          set({
+            cloudUser: nextUser,
+            authReady: true,
+            syncStatus: "loading",
+            syncError: null,
+            autoSyncEnabled: false,
+            lastSyncedAt: null,
+          });
+
+          try {
+            const loaded = await loadUserCloudState(nextUser.uid);
+            if (get().cloudUser?.uid !== nextUser.uid) return;
+            if (loaded.hasSyncedData) {
+              set({
+                datasets: loaded.datasets,
+                presets: loaded.presets,
+                folders: loaded.folders,
+                syncStatus: "synced",
+                lastSyncedAt: loaded.lastSyncedAt,
+                syncError: null,
+                autoSyncEnabled: true,
+                screen: { name: "vault" },
+                folderId: null,
+                returnTo: null,
+                selectMode: false,
+                selected: [],
+              });
+            } else {
+              // Keep untouched default local data visible in memory so the user can press Sync
+              set({
+                syncStatus: "idle",
+                lastSyncedAt: null,
+                syncError: null,
+                autoSyncEnabled: false,
+              });
+            }
+          } catch (reason) {
+            if (get().cloudUser?.uid !== nextUser.uid) return;
+            const message = friendlySyncError(reason);
+            set({
+              syncStatus: "error",
+              syncError: message,
+              autoSyncEnabled: false,
+            });
+            get().toast(message, true);
+          }
+        })();
+      });
+      return unsubscribe;
+    },
+    signInGoogle: async () => {
+      try {
+        await signInWithGoogle();
+      } catch (reason) {
+        const code =
+          reason && typeof reason === "object" && "code" in reason
+            ? String((reason as { code?: unknown }).code)
+            : "";
+        if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+          return;
+        }
+        get().toast("Could not sign in with Google. Please try again.", true);
       }
-    }
-    const preset: Preset = {
-      id: newId("preset"),
-      title,
-      prompt: item.prompt,
-      createdAt: Date.now(),
-      ...(thumbnail ? { thumbnail } : {}),
-    };
-    await savePreset(preset);
-    const current = get().screen;
-    set({
-      presets: [...get().presets, preset],
-      screen: { name: "preset", id: preset.id },
-      returnTo: { screen: current, folderId: get().folderId },
-    });
-    get().toast("Copied into Created Presets.");
-  },
-  convertPreset: async (id) => {
-    const preset = get().presets.find((entry) => entry.id === id);
-    if (!preset) throw new Error("That preset is gone.");
-    const images: VaultItem["images"] = [];
-    if (preset.thumbnail?.dataUrl) {
-      const blob = decodeDataUrl(preset.thumbnail.dataUrl);
-      const mimeType = preset.thumbnail.type || blob.type || "image/png";
-      const isVideo = isVideoMime(mimeType);
-      const cacheKey = newId("media");
-      await putBlob(cacheKey, blob);
+    },
+    signOutGoogle: async () => {
+      try {
+        clearAutoSyncTimer();
+        await signOutFromGoogle();
+        await restoreLocalDefault();
+        get().toast("Signed out. Local data is untouched.");
+      } catch {
+        get().toast("Could not sign out right now.", true);
+      }
+    },
+    syncNow: async () => {
+      if (!get().cloudUser) return;
+      await runCloudSync(true);
+    },
+    setScreen: (screen) => {
+      const current = get().screen;
+      const openingDetail = screen.name === "card" || screen.name === "preset";
+      const fromList = current.name === "vault" || current.name === "favorites" || current.name === "presets";
+      set({
+        screen,
+        selectMode: false,
+        selected: [],
+        returnTo: openingDetail && fromList ? { screen: current, folderId: get().folderId } : get().returnTo,
+      });
+    },
+    setFolderId: (folderId) => set({ folderId }),
+    goBack: () => {
+      const back = get().returnTo;
+      if (!back) {
+        const name = get().screen.name === "card" ? "vault" : "presets";
+        set({ screen: { name }, selectMode: false, selected: [] });
+        return;
+      }
+      set({ screen: back.screen, folderId: back.folderId, returnTo: null, selectMode: false, selected: [] });
+    },
+    toggleLayout: (pageId) => {
+      const layouts = { ...get().layouts, [pageId]: !get().layouts[pageId] };
+      persistPrefs({ layouts, starredOnly: get().starredOnly });
+      set({ layouts });
+    },
+    toggleStarredOnly: () => {
+      const starredOnly = !get().starredOnly;
+      persistPrefs({ layouts: get().layouts, starredOnly });
+      set({ starredOnly });
+    },
+    toggleSelect: () => set({ selectMode: !get().selectMode, selected: [] }),
+    toggleSelected: (id) =>
+      set({
+        selected: get().selected.includes(id) ? get().selected.filter((item) => item !== id) : [...get().selected, id],
+      }),
+    setSelected: (ids) => set({ selectMode: true, selected: ids }),
+    importFile: async (file, options) => {
+      const parsed = validateDatasetFile(JSON.parse(await file.text()));
+      const user = get().cloudUser;
+      if (user) {
+        const known = new Set(
+          get()
+            .datasets.flatMap((page) => page.items.map((item) => item.prompt).filter(Boolean)),
+        );
+        const items: VaultItem[] = [];
+        let images = 0;
+        let duplicates = 0;
+        let invalid = 0;
+        for (const source of parsed) {
+          if (options.skipDuplicates && source.prompt && known.has(source.prompt)) {
+            duplicates += 1;
+            continue;
+          }
+          const refs: VaultItem["images"] = [];
+          if (options.useImages) {
+            for (const image of source.images) {
+              try {
+                const blob = decodeDataUrl(image.data);
+                const cacheKey = scopedKey(user, "media");
+                await putBlob(cacheKey, blob);
+                refs.push({
+                  id: newId("ref"),
+                  cacheKey,
+                  filename: image.filename,
+                  mimeType: image.mimeType || blob.type,
+                });
+                images += 1;
+              } catch {
+                invalid += 1;
+              }
+            }
+          }
+          const prompt = options.usePrompts ? source.prompt : "";
+          if (!prompt && !refs.length) continue;
+          const itemId = newId("item");
+          cloudArchived.cards.delete(itemId);
+          items.push({
+            id: itemId,
+            name: prompt.trim().split(/\s+/).slice(0, 4).join(" ") || "Imported item",
+            prompt,
+            images: refs,
+          });
+          if (source.prompt) known.add(source.prompt);
+        }
+        const page: Dataset = {
+          id: newId("dataset"),
+          name: (file.name || "dataset.json").replace(/\.json$/i, "") || "Imported",
+          importedAt: new Date().toISOString(),
+          items,
+        };
+        cloudArchived.datasets.delete(page.id);
+        set({ datasets: [...get().datasets, page] });
+        scheduleAutoSync(true);
+        const summary = `Imported ${page.items.length} cards and ${images} images. ${duplicates} duplicates skipped, ${invalid} images skipped.`;
+        get().toast(summary);
+        return summary;
+      }
+
+      const result = await importDatasetRecords({
+        fileName: file.name || "dataset.json",
+        records: parsed,
+        existing: get().datasets,
+        ...options,
+      });
+      set({ datasets: readDatasets() });
+      const summary = `Imported ${result.page.items.length} cards and ${result.images} images. ${result.duplicates} duplicates skipped, ${result.invalid} images skipped.`;
+      get().toast(summary);
+      return summary;
+    },
+    addCard: async (prompt, file) => {
+      const user = get().cloudUser;
+      let item: VaultItem;
+      if (user) {
+        const images: VaultItem["images"] = [];
+        if (file) {
+          if (!isImageOrMp4(file)) throw new Error("Choose an image or an MP4 video.");
+          if (file.size > 16 * 1024 * 1024) throw new Error("Choose a file smaller than 16 MB.");
+          const cacheKey = scopedKey(user, "media");
+          await putBlob(cacheKey, file);
+          let posterKey: string | undefined;
+          if (isVideoMime(file.type)) {
+            try {
+              const poster = await videoPosterBlob(file);
+              posterKey = scopedKey(user, "poster");
+              await putBlob(posterKey, poster.blob);
+            } catch {
+              posterKey = undefined;
+            }
+          }
+          images.push({
+            id: newId("ref"),
+            cacheKey,
+            filename: file.name || (isVideoMime(file.type) ? "video.mp4" : "image"),
+            mimeType: file.type || "image/png",
+            ...(posterKey ? { posterKey } : {}),
+          });
+        }
+        item = {
+          id: newId("item"),
+          name: prompt.trim().split(/\s+/).slice(0, 4).join(" ") || "Untitled card",
+          prompt,
+          images,
+        };
+        cloudArchived.cards.delete(item.id);
+        cloudArchived.datasets.delete("handmade");
+        const datasets = [...get().datasets];
+        let handmade = datasets.find((page) => page.id === "handmade");
+        if (!handmade) {
+          handmade = { id: "handmade", name: "Handmade cards", importedAt: new Date().toISOString(), items: [] };
+          datasets.push(handmade);
+        } else {
+          const index = datasets.indexOf(handmade);
+          handmade = { ...handmade, items: [...handmade.items] };
+          datasets[index] = handmade;
+        }
+        handmade.items.push(item);
+        const current = get().screen;
+        set({
+          datasets,
+          screen: { name: "card", id: item.id },
+          returnTo:
+            current.name === "vault" || current.name === "favorites" || current.name === "presets"
+              ? { screen: current, folderId: get().folderId }
+              : get().returnTo,
+        });
+        scheduleAutoSync(true);
+        get().toast("Card created.");
+        return;
+      }
+
+      item = await createCard(prompt, file);
+      const current = get().screen;
+      set({
+        datasets: readDatasets(),
+        screen: { name: "card", id: item.id },
+        returnTo:
+          current.name === "vault" || current.name === "favorites" || current.name === "presets"
+            ? { screen: current, folderId: get().folderId }
+            : get().returnTo,
+      });
+      get().toast("Card created.");
+    },
+    updateCardPrompt: (id, prompt) => {
+      const datasets = get().datasets.map((page) => ({
+        ...page,
+        items: page.items.map((item) => (item.id === id ? { ...item, prompt } : item)),
+      }));
+      if (get().cloudUser) {
+        set({ datasets });
+        scheduleAutoSync(true);
+        return;
+      }
+      writeDatasets(datasets);
+      set({ datasets });
+    },
+    updateCardHookedPrompts: (id, hookedPrompts) => {
+      const datasets = get().datasets.map((page) => ({
+        ...page,
+        items: page.items.map((item) => (item.id === id ? { ...item, hookedPrompts } : item)),
+      }));
+      if (get().cloudUser) {
+        set({ datasets });
+        scheduleAutoSync(true);
+        return;
+      }
+      writeDatasets(datasets);
+      set({ datasets });
+    },
+    toggleCardFavorite: (id) => {
+      let nextFavorited = false;
+      const datasets = get().datasets.map((page) => ({
+        ...page,
+        items: page.items.map((item) => {
+          if (item.id !== id) return item;
+          nextFavorited = !item.favorited;
+          if (nextFavorited) return { ...item, favorited: true };
+          const { favorited: _removed, ...rest } = item;
+          return rest;
+        }),
+      }));
+      if (get().cloudUser) {
+        set({ datasets });
+        scheduleAutoSync(true);
+        get().toast(nextFavorited ? "Moved to Favorites." : "Removed from Favorites.");
+        return;
+      }
+      writeDatasets(datasets);
+      set({ datasets });
+      get().toast(nextFavorited ? "Moved to Favorites." : "Removed from Favorites.");
+    },
+    setCardImage: async (id, file) => {
+      if (!isImageOrMp4(file)) throw new Error("Choose an image or an MP4 video.");
+      if (file.size > 16 * 1024 * 1024) throw new Error("Choose a file smaller than 16 MB.");
+      const target = get()
+        .datasets.flatMap((page) => page.items)
+        .find((item) => item.id === id);
+      if (!target) throw new Error("Card not found.");
+      const user = get().cloudUser;
+      const hadMedia = target.images.length > 0;
+      const isVideo = isVideoMime(file.type);
+      const removedKeys = target.images.flatMap((image) =>
+        image.posterKey ? [image.cacheKey, image.posterKey] : [image.cacheKey],
+      );
+      const cacheKey = scopedKey(user, "media");
+      await putBlob(cacheKey, file);
       let posterKey: string | undefined;
-      if (isVideo && preset.thumbnail.posterDataUrl) {
+      if (isVideo) {
         try {
-          const posterBlob = decodeDataUrl(preset.thumbnail.posterDataUrl);
-          posterKey = newId("poster");
-          await putBlob(posterKey, posterBlob);
+          const poster = await videoPosterBlob(file);
+          posterKey = scopedKey(user, "poster");
+          await putBlob(posterKey, poster.blob);
         } catch {
           posterKey = undefined;
         }
       }
-      const ext = isVideo ? "mp4" : mimeType.split("/")[1]?.replace("jpeg", "jpg") || "png";
-      const baseName = preset.title.trim().replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "preset-media";
-      images.push({
+      const nextMedia = {
         id: newId("ref"),
         cacheKey,
-        filename: `${baseName}.${ext}`,
-        mimeType,
+        filename: file.name || (isVideo ? "video.mp4" : "image"),
+        mimeType: file.type || "image/png",
         ...(posterKey ? { posterKey } : {}),
-      });
-    }
-    const item: VaultItem = {
-      id: newId("item"),
-      name: preset.title.trim() || preset.prompt.trim().split(/\s+/).slice(0, 4).join(" ") || "Untitled card",
-      prompt: preset.prompt,
-      fromPreset: true,
-      images,
-    };
-    const datasets = [...get().datasets];
-    let handmade = datasets.find((page) => page.id === "handmade");
-    if (!handmade) {
-      handmade = { id: "handmade", name: "Handmade cards", importedAt: new Date().toISOString(), items: [] };
-      datasets.push(handmade);
-    } else {
-      const index = datasets.indexOf(handmade);
-      handmade = { ...handmade, items: [...handmade.items] };
-      datasets[index] = handmade;
-    }
-    handmade.items.push(item);
-    writeDatasets(datasets);
-    set({ datasets, screen: { name: "vault" }, selectMode: false, selected: [] });
-    get().toast("Converted to prompt card.");
-  },
-  savePresetDraft: async (draft) => {
-    const title = draft.title.trim();
-    const prompt = draft.prompt.trim();
-    if (!title || !prompt) throw new Error("Title and prompt are required.");
-    if (get().presets.some((preset) => preset.id !== draft.id && preset.title.toLowerCase() === title.toLowerCase())) {
-      throw new Error("A preset with that title already exists.");
-    }
-    const current = get().presets.find((preset) => preset.id === draft.id);
-    const preset: Preset = {
-      ...(current ?? { id: newId("preset"), createdAt: Date.now(), tags: [] }),
-      title,
-      prompt,
-      ...(draft.folderId ? { folderId: draft.folderId } : { folderId: undefined }),
-      ...(draft.starred !== undefined ? { starred: draft.starred || undefined } : {}),
-      ...(draft.tags !== undefined ? { tags: draft.tags.length ? draft.tags : undefined } : {}),
-    };
-    if (draft.thumbnail) preset.thumbnail = draft.thumbnail;
-    else delete preset.thumbnail;
-    if (!preset.folderId) delete preset.folderId;
-    if (!preset.starred) delete preset.starred;
-    if (!preset.tags?.length) delete preset.tags;
-    await savePreset(preset);
-    const presets = get().presets.some((item) => item.id === preset.id)
-      ? get().presets.map((item) => (item.id === preset.id ? preset : item))
-      : [...get().presets, preset];
-    set({ presets });
-    get().toast("Preset saved.");
-  },
-  updatePreset: async (id, patch) => {
-    const current = get().presets.find((preset) => preset.id === id);
-    if (!current) return;
-    const next = { ...current, ...patch };
-    if (!next.folderId) delete next.folderId;
-    if (!next.thumbnail) delete next.thumbnail;
-    if (patch.tags && !patch.tags.length) delete next.tags;
-    await savePreset(next);
-    set({ presets: get().presets.map((preset) => (preset.id === id ? next : preset)) });
-  },
-  deletePreset: async (id) => {
-    await removePreset(id);
-    const screen = get().screen;
-    const leaving = screen.name === "preset" && screen.id === id;
-    set({ presets: get().presets.filter((preset) => preset.id !== id) });
-    if (leaving) get().goBack();
-    get().toast("Preset deleted.");
-  },
-  deleteSelectedPresets: async () => {
-    const ids = get().selected;
-    await removePresets(ids);
-    set({ presets: get().presets.filter((preset) => !ids.includes(preset.id)), selected: [], selectMode: false });
-    get().toast("Selected presets deleted.");
-  },
-  moveSelected: async (folderId) => {
-    const ids = new Set(get().selected);
-    const next = get().presets.map((preset) => {
-      if (!ids.has(preset.id)) return preset;
-      const copy = { ...preset };
-      if (folderId) copy.folderId = folderId;
-      else delete copy.folderId;
-      return copy;
-    });
-    for (const preset of next) {
-      if (ids.has(preset.id)) await savePreset(preset);
-    }
-    set({ presets: next, selected: [], selectMode: false });
-    get().toast("Presets moved.");
-  },
-  createOrRenameFolder: async (name, options) => {
-    const clean = name.trim();
-    if (!clean) throw new Error("Enter a folder name.");
-    const id = options?.id;
-    const parentId = id ? get().folders.find((folder) => folder.id === id)?.parentId ?? null : options?.parentId ?? null;
-    if (
-      get().folders.some(
-        (folder) => folder.id !== id && (folder.parentId || null) === parentId && folder.name.toLowerCase() === clean.toLowerCase(),
-      )
-    ) {
-      throw new Error("A folder with that name already exists here.");
-    }
-    if (id) {
-      const current = get().folders.find((folder) => folder.id === id);
-      if (!current) throw new Error("Folder not found.");
-      const next = { ...current, name: clean };
-      await saveFolder(next);
-      set({ folders: get().folders.map((folder) => (folder.id === id ? next : folder)) });
-    } else {
-      const folder: Folder = {
-        id: newId("folder"),
-        name: clean,
-        createdAt: Date.now(),
-        ...(parentId ? { parentId } : {}),
       };
-      await saveFolder(folder);
-      set({ folders: [...get().folders, folder] });
-    }
-    get().toast("Folder saved.");
-  },
-  deleteFolder: async (id) => {
-    const folder = get().folders.find((entry) => entry.id === id);
-    if (!folder) return;
-    const parentId = folder.parentId;
-    const folders = get()
-      .folders.filter((entry) => entry.id !== id)
-      .map((entry) => {
-        if (entry.parentId !== id) return entry;
-        const copy = { ...entry };
-        if (parentId) copy.parentId = parentId;
-        else delete copy.parentId;
+      const datasets = get().datasets.map((page) => ({
+        ...page,
+        items: page.items.map((item) => (item.id === id ? { ...item, images: [nextMedia] } : item)),
+      }));
+      if (user) {
+        set({ datasets });
+        scheduleAutoSync(true);
+      } else {
+        writeDatasets(datasets);
+        const stillUsed = new Set(
+          datasets
+            .flatMap((page) => page.items)
+            .flatMap((item) => item.images.flatMap((image) => (image.posterKey ? [image.cacheKey, image.posterKey] : [image.cacheKey]))),
+        );
+        await deleteBlobs(removedKeys.filter((key) => !stillUsed.has(key)));
+        set({ datasets });
+      }
+      get().toast(
+        isVideo
+          ? hadMedia
+            ? "Video updated."
+            : "Video added."
+          : hadMedia
+            ? "Image updated."
+            : "Image added.",
+      );
+    },
+    clearCardImage: async (id) => {
+      const target = get()
+        .datasets.flatMap((page) => page.items)
+        .find((item) => item.id === id);
+      if (!target || !target.images.length) return;
+      const user = get().cloudUser;
+      const wasVideo = isVideoMime(target.images[0]?.mimeType);
+      const removedKeys = target.images.flatMap((image) =>
+        image.posterKey ? [image.cacheKey, image.posterKey] : [image.cacheKey],
+      );
+      const datasets = get().datasets.map((page) => ({
+        ...page,
+        items: page.items.map((item) => (item.id === id ? { ...item, images: [] } : item)),
+      }));
+      if (user) {
+        set({ datasets });
+        scheduleAutoSync(true);
+      } else {
+        writeDatasets(datasets);
+        const stillUsed = new Set(
+          datasets
+            .flatMap((page) => page.items)
+            .flatMap((item) => item.images.flatMap((image) => (image.posterKey ? [image.cacheKey, image.posterKey] : [image.cacheKey]))),
+        );
+        await deleteBlobs(removedKeys.filter((key) => !stillUsed.has(key)));
+        set({ datasets });
+      }
+      get().toast(wasVideo ? "Video cleared." : "Image cleared.");
+    },
+    deleteCards: async (ids) => {
+      const user = get().cloudUser;
+      const idSet = new Set(ids);
+      const removed: VaultItem[] = [];
+      const removedDatasetIds: string[] = [];
+      const datasets = get()
+        .datasets.map((page) => ({
+          ...page,
+          items: page.items.filter((item) => {
+            if (!idSet.has(item.id)) return true;
+            removed.push(item);
+            return false;
+          }),
+        }))
+        .filter((page) => {
+          const keep = page.items.length > 0;
+          if (!keep) removedDatasetIds.push(page.id);
+          return keep;
+        });
+      if (user) {
+        for (const item of removed) cloudArchived.cards.add(item.id);
+        for (const dsId of removedDatasetIds) cloudArchived.datasets.add(dsId);
+      } else {
+        writeDatasets(datasets);
+        await deleteBlobs(
+          removed.flatMap((item) =>
+            item.images.flatMap((image) => (image.posterKey ? [image.cacheKey, image.posterKey] : [image.cacheKey])),
+          ),
+        );
+      }
+      const screen = get().screen;
+      const leaving = screen.name === "card" && idSet.has(screen.id);
+      set({
+        datasets,
+        selectMode: false,
+        selected: [],
+      });
+      if (user) scheduleAutoSync(true);
+      if (leaving) get().goBack();
+      get().toast(removed.length === 1 ? "Card deleted." : `${removed.length} cards deleted.`);
+    },
+    clearLibrary: async () => {
+      const user = get().cloudUser;
+      if (user) {
+        for (const page of get().datasets) {
+          cloudArchived.datasets.add(page.id);
+          for (const item of page.items) cloudArchived.cards.add(item.id);
+        }
+        set({ datasets: [], screen: { name: "vault" }, selectMode: false, selected: [] });
+        scheduleAutoSync(true);
+        get().toast("Prompt library cleared.");
+        return;
+      }
+      writeDatasets([]);
+      await clearBlobs();
+      set({ datasets: [], screen: { name: "vault" }, selectMode: false, selected: [] });
+      get().toast("Prompt library cleared.");
+    },
+    convertCard: async (id) => {
+      const item = get().datasets.flatMap((page) => page.items).find((entry) => entry.id === id);
+      if (!item) throw new Error("That card is gone.");
+      let title = item.name || item.prompt.trim().split(/\s+/).slice(0, 4).join(" ") || "Vault preset";
+      const titles = new Set(get().presets.map((preset) => preset.title.toLowerCase()));
+      if (titles.has(title.toLowerCase())) title = `${title} copy`;
+      let thumbnail: Thumbnail | undefined;
+      const ref = item.images[0];
+      if (ref) {
+        const { getBlob } = await import("./db");
+        const blob = await getBlob(ref.cacheKey);
+        if (blob) {
+          const readDataUrl = (input: Blob) =>
+            new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => (typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Could not copy the media.")));
+              reader.onerror = () => reject(reader.error);
+              reader.readAsDataURL(input);
+            });
+          const dataUrl = await readDataUrl(blob);
+          let posterDataUrl: string | undefined;
+          if (isVideoMime(ref.mimeType || blob.type) && ref.posterKey) {
+            const posterBlob = await getBlob(ref.posterKey);
+            if (posterBlob) posterDataUrl = await readDataUrl(posterBlob);
+          }
+          thumbnail = {
+            dataUrl,
+            ...(posterDataUrl ? { posterDataUrl } : {}),
+            width: 0,
+            height: 0,
+            type: blob.type || ref.mimeType,
+            size: blob.size,
+          };
+        }
+      }
+      const preset: Preset = {
+        id: newId("preset"),
+        title,
+        prompt: item.prompt,
+        createdAt: Date.now(),
+        ...(thumbnail ? { thumbnail } : {}),
+      };
+      if (get().cloudUser) {
+        cloudArchived.presets.delete(preset.id);
+      } else {
+        await savePreset(preset);
+      }
+      const current = get().screen;
+      set({
+        presets: [...get().presets, preset],
+        screen: { name: "preset", id: preset.id },
+        returnTo: { screen: current, folderId: get().folderId },
+      });
+      if (get().cloudUser) scheduleAutoSync(true);
+      get().toast("Copied into Created Presets.");
+    },
+    convertPreset: async (id) => {
+      const user = get().cloudUser;
+      const preset = get().presets.find((entry) => entry.id === id);
+      if (!preset) throw new Error("That preset is gone.");
+      const images: VaultItem["images"] = [];
+      if (preset.thumbnail?.dataUrl) {
+        const blob = decodeDataUrl(preset.thumbnail.dataUrl);
+        const mimeType = preset.thumbnail.type || blob.type || "image/png";
+        const isVideo = isVideoMime(mimeType);
+        const cacheKey = scopedKey(user, "media");
+        await putBlob(cacheKey, blob);
+        let posterKey: string | undefined;
+        if (isVideo && preset.thumbnail.posterDataUrl) {
+          try {
+            const posterBlob = decodeDataUrl(preset.thumbnail.posterDataUrl);
+            posterKey = scopedKey(user, "poster");
+            await putBlob(posterKey, posterBlob);
+          } catch {
+            posterKey = undefined;
+          }
+        }
+        const ext = isVideo ? "mp4" : mimeType.split("/")[1]?.replace("jpeg", "jpg") || "png";
+        const baseName = preset.title.trim().replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "preset-media";
+        images.push({
+          id: newId("ref"),
+          cacheKey,
+          filename: `${baseName}.${ext}`,
+          mimeType,
+          ...(posterKey ? { posterKey } : {}),
+        });
+      }
+      const item: VaultItem = {
+        id: newId("item"),
+        name: preset.title.trim() || preset.prompt.trim().split(/\s+/).slice(0, 4).join(" ") || "Untitled card",
+        prompt: preset.prompt,
+        fromPreset: true,
+        images,
+      };
+      const datasets = [...get().datasets];
+      let handmade = datasets.find((page) => page.id === "handmade");
+      if (!handmade) {
+        handmade = { id: "handmade", name: "Handmade cards", importedAt: new Date().toISOString(), items: [] };
+        datasets.push(handmade);
+      } else {
+        const index = datasets.indexOf(handmade);
+        handmade = { ...handmade, items: [...handmade.items] };
+        datasets[index] = handmade;
+      }
+      handmade.items.push(item);
+      if (user) {
+        cloudArchived.cards.delete(item.id);
+        cloudArchived.datasets.delete("handmade");
+        set({ datasets, screen: { name: "vault" }, selectMode: false, selected: [] });
+        scheduleAutoSync(true);
+      } else {
+        writeDatasets(datasets);
+        set({ datasets, screen: { name: "vault" }, selectMode: false, selected: [] });
+      }
+      get().toast("Converted to prompt card.");
+    },
+    savePresetDraft: async (draft) => {
+      const title = draft.title.trim();
+      const prompt = draft.prompt.trim();
+      if (!title || !prompt) throw new Error("Title and prompt are required.");
+      if (get().presets.some((preset) => preset.id !== draft.id && preset.title.toLowerCase() === title.toLowerCase())) {
+        throw new Error("A preset with that title already exists.");
+      }
+      const current = get().presets.find((preset) => preset.id === draft.id);
+      const preset: Preset = {
+        ...(current ?? { id: newId("preset"), createdAt: Date.now(), tags: [] }),
+        title,
+        prompt,
+        ...(draft.folderId ? { folderId: draft.folderId } : { folderId: undefined }),
+        ...(draft.starred !== undefined ? { starred: draft.starred || undefined } : {}),
+        ...(draft.tags !== undefined ? { tags: draft.tags.length ? draft.tags : undefined } : {}),
+      };
+      if (draft.thumbnail) preset.thumbnail = draft.thumbnail;
+      else delete preset.thumbnail;
+      if (!preset.folderId) delete preset.folderId;
+      if (!preset.starred) delete preset.starred;
+      if (!preset.tags?.length) delete preset.tags;
+      if (get().cloudUser) {
+        cloudArchived.presets.delete(preset.id);
+      } else {
+        await savePreset(preset);
+      }
+      const presets = get().presets.some((item) => item.id === preset.id)
+        ? get().presets.map((item) => (item.id === preset.id ? preset : item))
+        : [...get().presets, preset];
+      set({ presets });
+      if (get().cloudUser) scheduleAutoSync(true);
+      get().toast("Preset saved.");
+    },
+    updatePreset: async (id, patch) => {
+      const current = get().presets.find((preset) => preset.id === id);
+      if (!current) return;
+      const next = { ...current, ...patch };
+      if (!next.folderId) delete next.folderId;
+      if (!next.thumbnail) delete next.thumbnail;
+      if (patch.tags && !patch.tags.length) delete next.tags;
+      if (get().cloudUser) {
+        cloudArchived.presets.delete(next.id);
+        set({ presets: get().presets.map((preset) => (preset.id === id ? next : preset)) });
+        scheduleAutoSync(true);
+        return;
+      }
+      await savePreset(next);
+      set({ presets: get().presets.map((preset) => (preset.id === id ? next : preset)) });
+    },
+    deletePreset: async (id) => {
+      if (get().cloudUser) {
+        cloudArchived.presets.add(id);
+      } else {
+        await removePreset(id);
+      }
+      const screen = get().screen;
+      const leaving = screen.name === "preset" && screen.id === id;
+      set({ presets: get().presets.filter((preset) => preset.id !== id) });
+      if (get().cloudUser) scheduleAutoSync(true);
+      if (leaving) get().goBack();
+      get().toast("Preset deleted.");
+    },
+    deleteSelectedPresets: async () => {
+      const ids = get().selected;
+      if (get().cloudUser) {
+        for (const id of ids) cloudArchived.presets.add(id);
+      } else {
+        await removePresets(ids);
+      }
+      set({ presets: get().presets.filter((preset) => !ids.includes(preset.id)), selected: [], selectMode: false });
+      if (get().cloudUser) scheduleAutoSync(true);
+      get().toast("Selected presets deleted.");
+    },
+    moveSelected: async (folderId) => {
+      const ids = new Set(get().selected);
+      const next = get().presets.map((preset) => {
+        if (!ids.has(preset.id)) return preset;
+        const copy = { ...preset };
+        if (folderId) copy.folderId = folderId;
+        else delete copy.folderId;
         return copy;
       });
-    const presets = get().presets.map((preset) => {
-      if (preset.folderId !== id) return preset;
-      const copy = { ...preset };
-      if (parentId) copy.folderId = parentId;
-      else delete copy.folderId;
-      return copy;
-    });
-    for (const entry of folders) await saveFolder(entry);
-    for (const preset of presets) {
-      if (get().presets.find((item) => item.id === preset.id)?.folderId === id) await savePreset(preset);
-    }
-    await removeFolderRecord(id);
-    set({ folders, presets });
-    get().toast("Folder removed. Its contents stayed in the parent.");
-  },
-  exportPresets: (folder) => {
-    if (!folder) {
-      downloadJson(
-        {
-          format: "comfyui-pwa-created-presets",
-          version: 1,
-          exportedAt: new Date().toISOString(),
-          presets: get().presets,
-          folders: get().folders,
-        },
-        "comfyui-created-presets.json",
-      );
-      get().toast("Presets exported.");
-      return;
-    }
-    const presets = get()
-      .presets.filter((preset) => preset.folderId === folder.id)
-      .map(({ folderId: _folderId, ...preset }) => preset);
-    const slug = folder.name.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "preset-folder";
-    downloadJson(
-      { format: "comfyui-pwa-created-preset-folder", version: 1, exportedAt: new Date().toISOString(), folder: { name: folder.name }, presets },
-      `${slug}.json`,
-    );
-    get().toast("Folder exported.");
-  },
-  importPresets: async (file, intoFolder) => {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(await file.text());
-    } catch {
-      throw new Error("The selected file is not valid JSON.");
-    }
-    if (intoFolder) {
-      const record = parsed as { format?: string; folder?: { name?: string }; presets?: unknown[] };
-      if (record.format !== "comfyui-pwa-created-preset-folder" || typeof record.folder?.name !== "string" || !Array.isArray(record.presets)) {
-        throw new Error("This file is not an exported preset folder.");
+      if (!get().cloudUser) {
+        for (const preset of next) {
+          if (ids.has(preset.id)) await savePreset(preset);
+        }
       }
-      await get().createOrRenameFolder(record.folder.name, { parentId: null });
-      const folder = [...get().folders].reverse().find((entry) => entry.name === record.folder?.name && !entry.parentId);
-      if (!folder) throw new Error("Could not create the folder.");
+      set({ presets: next, selected: [], selectMode: false });
+      if (get().cloudUser) scheduleAutoSync(true);
+      get().toast("Presets moved.");
+    },
+    createOrRenameFolder: async (name, options) => {
+      const clean = name.trim();
+      if (!clean) throw new Error("Enter a folder name.");
+      const id = options?.id;
+      const parentId = id ? get().folders.find((folder) => folder.id === id)?.parentId ?? null : options?.parentId ?? null;
+      if (
+        get().folders.some(
+          (folder) => folder.id !== id && (folder.parentId || null) === parentId && folder.name.toLowerCase() === clean.toLowerCase(),
+        )
+      ) {
+        throw new Error("A folder with that name already exists here.");
+      }
+      const isCloud = !!get().cloudUser;
+      if (id) {
+        const current = get().folders.find((folder) => folder.id === id);
+        if (!current) throw new Error("Folder not found.");
+        const next = { ...current, name: clean };
+        if (isCloud) {
+          cloudArchived.folders.delete(next.id);
+        } else {
+          await saveFolder(next);
+        }
+        set({ folders: get().folders.map((folder) => (folder.id === id ? next : folder)) });
+      } else {
+        const folder: Folder = {
+          id: newId("folder"),
+          name: clean,
+          createdAt: Date.now(),
+          ...(parentId ? { parentId } : {}),
+        };
+        if (isCloud) {
+          cloudArchived.folders.delete(folder.id);
+        } else {
+          await saveFolder(folder);
+        }
+        set({ folders: [...get().folders, folder] });
+      }
+      if (isCloud) scheduleAutoSync(true);
+      get().toast("Folder saved.");
+    },
+    deleteFolder: async (id) => {
+      const folder = get().folders.find((entry) => entry.id === id);
+      if (!folder) return;
+      const parentId = folder.parentId;
+      const folders = get()
+        .folders.filter((entry) => entry.id !== id)
+        .map((entry) => {
+          if (entry.parentId !== id) return entry;
+          const copy = { ...entry };
+          if (parentId) copy.parentId = parentId;
+          else delete copy.parentId;
+          return copy;
+        });
+      const presets = get().presets.map((preset) => {
+        if (preset.folderId !== id) return preset;
+        const copy = { ...preset };
+        if (parentId) copy.folderId = parentId;
+        else delete copy.folderId;
+        return copy;
+      });
+      if (get().cloudUser) {
+        cloudArchived.folders.add(id);
+        set({ folders, presets });
+        scheduleAutoSync(true);
+      } else {
+        for (const entry of folders) await saveFolder(entry);
+        for (const preset of presets) {
+          if (get().presets.find((item) => item.id === preset.id)?.folderId === id) await savePreset(preset);
+        }
+        await removeFolderRecord(id);
+        set({ folders, presets });
+      }
+      get().toast("Folder removed. Its contents stayed in the parent.");
+    },
+    exportPresets: (folder) => {
+      if (!folder) {
+        downloadJson(
+          {
+            format: "comfyui-pwa-created-presets",
+            version: 1,
+            exportedAt: new Date().toISOString(),
+            presets: get().presets,
+            folders: get().folders,
+          },
+          "comfyui-created-presets.json",
+        );
+        get().toast("Presets exported.");
+        return;
+      }
+      const presets = get()
+        .presets.filter((preset) => preset.folderId === folder.id)
+        .map(({ folderId: _folderId, ...preset }) => preset);
+      const slug = folder.name.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "preset-folder";
+      downloadJson(
+        { format: "comfyui-pwa-created-preset-folder", version: 1, exportedAt: new Date().toISOString(), folder: { name: folder.name }, presets },
+        `${slug}.json`,
+      );
+      get().toast("Folder exported.");
+    },
+    importPresets: async (file, intoFolder) => {
+      const isCloud = !!get().cloudUser;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(await file.text());
+      } catch {
+        throw new Error("The selected file is not valid JSON.");
+      }
+      if (intoFolder) {
+        const record = parsed as { format?: string; folder?: { name?: string }; presets?: unknown[] };
+        if (record.format !== "comfyui-pwa-created-preset-folder" || typeof record.folder?.name !== "string" || !Array.isArray(record.presets)) {
+          throw new Error("This file is not an exported preset folder.");
+        }
+        await get().createOrRenameFolder(record.folder.name, { parentId: null });
+        const folder = [...get().folders].reverse().find((entry) => entry.name === record.folder?.name && !entry.parentId);
+        if (!folder) throw new Error("Could not create the folder.");
+        let added = 0;
+        for (const [index, entry] of record.presets.entries()) {
+          const preset = cleanPreset(entry, index);
+          if (!preset) continue;
+          if (get().presets.some((item) => item.title.toLowerCase() === preset.title.toLowerCase())) continue;
+          preset.id = newId("preset");
+          preset.folderId = folder.id;
+          if (isCloud) {
+            cloudArchived.presets.delete(preset.id);
+          } else {
+            await savePreset(preset);
+          }
+          set({ presets: [...get().presets, preset] });
+          added += 1;
+        }
+        if (!added) throw new Error("The folder file had no new presets.");
+        if (isCloud) scheduleAutoSync(true);
+        get().toast(`Imported ${added} presets into ${folder.name}.`);
+        return;
+      }
+      const source = Array.isArray(parsed)
+        ? parsed
+        : parsed && typeof parsed === "object" && Array.isArray((parsed as { presets?: unknown }).presets)
+          ? (parsed as { presets: unknown[] }).presets
+          : null;
+      if (!source) throw new Error("This file does not contain a presets list.");
+      const importedFolders =
+        parsed && typeof parsed === "object" && Array.isArray((parsed as { folders?: unknown }).folders)
+          ? ((parsed as { folders: unknown[] }).folders as Folder[])
+          : [];
+      for (const folder of importedFolders) {
+        if (!folder || typeof folder.id !== "string" || typeof folder.name !== "string") continue;
+        if (get().folders.some((entry) => entry.id === folder.id)) continue;
+        if (isCloud) {
+          cloudArchived.folders.delete(folder.id);
+        } else {
+          await saveFolder(folder);
+        }
+        set({ folders: [...get().folders, folder] });
+      }
       let added = 0;
-      for (const [index, entry] of record.presets.entries()) {
+      for (const [index, entry] of source.entries()) {
         const preset = cleanPreset(entry, index);
         if (!preset) continue;
-        if (get().presets.some((item) => item.title.toLowerCase() === preset.title.toLowerCase())) continue;
-        preset.id = newId("preset");
-        preset.folderId = folder.id;
-        await savePreset(preset);
+        if (get().presets.some((item) => item.id === preset.id || item.title.toLowerCase() === preset.title.toLowerCase())) continue;
+        if (preset.folderId && !get().folders.some((folder) => folder.id === preset.folderId)) delete preset.folderId;
+        if (isCloud) {
+          cloudArchived.presets.delete(preset.id);
+        } else {
+          await savePreset(preset);
+        }
         set({ presets: [...get().presets, preset] });
         added += 1;
       }
-      if (!added) throw new Error("The folder file had no new presets.");
-      get().toast(`Imported ${added} presets into ${folder.name}.`);
-      return;
-    }
-    const source = Array.isArray(parsed)
-      ? parsed
-      : parsed && typeof parsed === "object" && Array.isArray((parsed as { presets?: unknown }).presets)
-        ? (parsed as { presets: unknown[] }).presets
-        : null;
-    if (!source) throw new Error("This file does not contain a presets list.");
-    const importedFolders =
-      parsed && typeof parsed === "object" && Array.isArray((parsed as { folders?: unknown }).folders)
-        ? ((parsed as { folders: unknown[] }).folders as Folder[])
-        : [];
-    for (const folder of importedFolders) {
-      if (!folder || typeof folder.id !== "string" || typeof folder.name !== "string") continue;
-      if (get().folders.some((entry) => entry.id === folder.id)) continue;
-      await saveFolder(folder);
-      set({ folders: [...get().folders, folder] });
-    }
-    let added = 0;
-    for (const [index, entry] of source.entries()) {
-      const preset = cleanPreset(entry, index);
-      if (!preset) continue;
-      if (get().presets.some((item) => item.id === preset.id || item.title.toLowerCase() === preset.title.toLowerCase())) continue;
-      if (preset.folderId && !get().folders.some((folder) => folder.id === preset.folderId)) delete preset.folderId;
-      await savePreset(preset);
-      set({ presets: [...get().presets, preset] });
-      added += 1;
-    }
-    get().toast(added ? `${added} presets imported.` : "Nothing new to import. Duplicates were skipped.");
-  },
-}));
+      if (isCloud && added) scheduleAutoSync(true);
+      get().toast(added ? `${added} presets imported.` : "Nothing new to import. Duplicates were skipped.");
+    },
+  };
+});
 
 export function allCards(datasets: Dataset[]) {
   return datasets.flatMap((page) => page.items);

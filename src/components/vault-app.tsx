@@ -4,35 +4,99 @@ import { getBlob, isImageOrMp4, isVideoMime, videoPosterBlob } from "@/lib/vault
 import { allCards, useVault } from "@/lib/vault/store";
 import { cardDepthHandlers } from "@/lib/vault/use-card-depth";
 import type { VaultItem } from "@/lib/vault/types";
-import { ArrowLeft, Check, ChevronRight, Copy, Film, Image as ImageIcon, ImagePlus, Layers, Link2, Maximize2, Minimize2, Star, Trash2, Upload, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, Cloud, Copy, Film, Image as ImageIcon, ImagePlus, Layers, Link2, Maximize2, Minimize2, Star, Trash2, Upload, X } from "lucide-react";
+import { CloudAccountMenuSection, CloudAvatar } from "./cloud-account-menu";
+import { ErrorBoundary } from "./error-boundary";
 import { PresetDetailView } from "./preset-detail-view";
 import { PresetsWorkspace } from "./presets-workspace";
 
 export function VaultApp() {
   const boot = useVault((state) => state.boot);
+  const initAuth = useVault((state) => state.initAuth);
   const notice = useVault((state) => state.notice);
   const screen = useVault((state) => state.screen);
 
   useEffect(() => {
     void boot();
-  }, [boot]);
+    return initAuth();
+  }, [boot, initAuth]);
 
   return (
-    <div className="min-h-screen bg-bg text-fg">
-      {screen.name === "card" ? <CardDetail id={screen.id} /> : null}
-      {screen.name === "preset" ? <PresetDetailView id={screen.id} /> : null}
-      {screen.name === "vault" || screen.name === "favorites" || screen.name === "presets" ? <Library /> : null}
-      {notice ? (
-        <p
-          role="status"
-          className={`fixed left-1/2 z-50 w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 rounded-2xl border border-line px-4 py-3 text-sm ${
-            screen.name === "preset" || screen.name === "presets" || screen.name === "card" || screen.name === "favorites"
-              ? "bottom-20 lg:bottom-5"
-              : "bottom-5"
-          } ${notice.error ? "bg-danger text-paper" : "bg-paper text-ink"}`}
+    <ErrorBoundary>
+      <div className="min-h-screen bg-bg text-fg">
+        {screen.name === "card" ? <CardDetail id={screen.id} /> : null}
+        {screen.name === "preset" ? <PresetDetailView id={screen.id} /> : null}
+        {screen.name === "vault" || screen.name === "favorites" || screen.name === "presets" ? <Library /> : null}
+        {notice ? (
+          <p
+            role="status"
+            className={`fixed left-1/2 z-50 w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 rounded-2xl border border-line px-4 py-3 text-sm ${
+              screen.name === "preset" || screen.name === "presets" || screen.name === "card" || screen.name === "favorites"
+                ? "bottom-20 lg:bottom-5"
+                : "bottom-5"
+            } ${notice.error ? "bg-danger text-paper" : "bg-paper text-ink"}`}
+          >
+            {notice.text}
+          </p>
+        ) : null}
+      </div>
+    </ErrorBoundary>
+  );
+}
+
+function PresetsAccountDropdown() {
+  const cloudUser = useVault((s) => s.cloudUser);
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: PointerEvent) => {
+      if (ref.current?.contains(event.target as Node)) return;
+      setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div className="relative" ref={ref}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+        className={`inline-flex h-9 items-center gap-2 rounded-xl border px-2.5 text-xs font-semibold transition-colors ${
+          open
+            ? "border-[#0a84ff]/45 bg-[#0a84ff]/16 text-white"
+            : "border-white/[0.12] bg-[#242426] text-[#e5e5ea] hover:border-white/[0.22] hover:bg-[#2c2c2e]"
+        }`}
+      >
+        {cloudUser ? (
+          <>
+            <CloudAvatar photoURL={cloudUser.photoURL} name={cloudUser.displayName || cloudUser.email} size="xs" />
+            <span className="max-w-[120px] truncate">{cloudUser.displayName || "Account"}</span>
+          </>
+        ) : (
+          <>
+            <Cloud className="size-3.5 text-[#409cff]" />
+            <span>Sync</span>
+          </>
+        )}
+      </button>
+      {open ? (
+        <div
+          role="menu"
+          className="absolute right-0 z-40 mt-2 w-[264px] rounded-2xl border border-white/[0.12] bg-[#1e1e21] p-2 shadow-2xl"
         >
-          {notice.text}
-        </p>
+          <CloudAccountMenuSection compact onActionDone={() => setOpen(false)} />
+        </div>
       ) : null}
     </div>
   );
@@ -54,7 +118,8 @@ function Library() {
       }`}
     >
       {mode === "presets" ? (
-        <header className="app-header hidden items-center justify-end border-b border-line pb-4 lg:flex">
+        <header className="app-header hidden items-center justify-end gap-3 border-b border-line pb-4 lg:flex">
+          <PresetsAccountDropdown />
           <div className="flex shrink-0 gap-1" role="tablist">
             <Tab active={false} onClick={() => setScreen({ name: "vault" })}>
               Library
@@ -194,6 +259,7 @@ function VaultDock({ favoritesActive = false }: { favoritesActive?: boolean }) {
   const clearLibrary = useVault((s) => s.clearLibrary);
   const toggleGrid = useVault((s) => s.toggleLayout);
   const grid = useVault((s) => !!s.layouts.library);
+  const cloudUser = useVault((s) => s.cloudUser);
   const [importing, setImporting] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -238,6 +304,8 @@ function VaultDock({ favoritesActive = false }: { favoritesActive?: boolean }) {
               </button>
             </div>
             <div className="mx-1.5 my-1 h-px bg-white/[0.08]" />
+            <CloudAccountMenuSection compact onActionDone={closeMenu} />
+            <div className="mx-1.5 my-1 h-px bg-white/[0.08]" />
             <p className="menu-label">Library</p>
             <button type="button" className="menu-item" onClick={() => { closeMenu(); setImporting(true); }}>Import</button>
             <button type="button" className="menu-item danger" onClick={() => { closeMenu(); setConfirmClear(true); }}>Clear library</button>
@@ -271,7 +339,10 @@ function VaultDock({ favoritesActive = false }: { favoritesActive?: boolean }) {
               <span>Favorites</span>
             </button>
             <button type="button" className={`btn${menu ? " btn-on" : ""}`} aria-expanded={menu} onClick={() => setMenu((open) => !open)}>
-              Options
+              {cloudUser ? (
+                <CloudAvatar photoURL={cloudUser.photoURL} name={cloudUser.displayName || cloudUser.email} size="xs" />
+              ) : null}
+              <span>Options</span>
             </button>
           </>
         }
@@ -280,7 +351,11 @@ function VaultDock({ favoritesActive = false }: { favoritesActive?: boolean }) {
       {confirmClear ? (
         <Confirm
           title="Clear the whole library?"
-          body="Imported cards, handmade cards, and their images are removed from this browser. Created presets stay."
+          body={
+            cloudUser
+              ? "Cards are cleared from your signed-in Google account view. Your default local browser data stays untouched."
+              : "Imported cards, handmade cards, and their images are removed from this browser. Created presets stay."
+          }
           confirmLabel="Clear library"
           onCancel={() => setConfirmClear(false)}
           onConfirm={() => {

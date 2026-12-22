@@ -1,0 +1,168 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "User Account",
+      "description": "Private Google-authenticated user profile and cloud sync metadata isolated strictly to the account owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the account owner."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 320,
+          "description": "Verified Google account email address (private PII)."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Google profile display name."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "Google profile avatar URL."
+        },
+        "hasSyncedData": {
+          "type": "boolean",
+          "description": "True once the user has completed at least one sync."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the account doc was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the account doc was last updated."
+        },
+        "lastSyncedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest successful sync."
+        }
+      },
+      "required": ["uid", "email", "displayName", "photoURL", "hasSyncedData", "createdAt", "updatedAt", "lastSyncedAt"]
+    },
+    "SyncedDataset": {
+      "title": "Synced Dataset",
+      "description": "Dataset group metadata synced privately to one Google account.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 200 },
+        "importedAt": { "type": "string", "maxLength": 64 },
+        "deleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "id", "name", "importedAt", "createdAt", "updatedAt"]
+    },
+    "SyncedCard": {
+      "title": "Synced Prompt Card",
+      "description": "Prompt vault card synced privately to one Google account.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "datasetId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 300 },
+        "prompt": { "type": "string", "maxLength": 200000 },
+        "hookedPrompts": { "type": "string", "maxLength": 200000 },
+        "favorited": { "type": "boolean" },
+        "fromPreset": { "type": "boolean" },
+        "deleted": { "type": "boolean" },
+        "mediaRefs": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "id", "datasetId", "name", "prompt", "mediaRefs", "createdAt", "updatedAt"]
+    },
+    "SyncedPreset": {
+      "title": "Synced Preset",
+      "description": "Created preset synced privately to one Google account.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 300 },
+        "prompt": { "type": "string", "maxLength": 200000 },
+        "createdAtMs": { "type": "number" },
+        "folderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "starred": { "type": "boolean" },
+        "deleted": { "type": "boolean" },
+        "tags": { "type": "array" },
+        "thumbnailMeta": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "id", "title", "prompt", "createdAtMs", "tags", "createdAt", "updatedAt"]
+    },
+    "SyncedFolder": {
+      "title": "Synced Folder",
+      "description": "Preset folder synced privately to one Google account.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 200 },
+        "createdAtMs": { "type": "number" },
+        "parentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "id", "name", "createdAtMs", "createdAt", "updatedAt"]
+    },
+    "SyncedMedia": {
+      "title": "Synced Media Thumbnail",
+      "description": "Size-bounded thumbnail or poster image data URL stored separately from metadata docs.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mimeType": { "type": "string", "maxLength": 100 },
+        "filename": { "type": "string", "maxLength": 260 },
+        "dataUrl": { "type": "string", "maxLength": 750000 },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "size": { "type": "number" },
+        "isPoster": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "id", "mimeType", "filename", "dataUrl", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/profile/{docId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private Google account profile and sync status (owner-only)."
+    },
+    "/users/{userId}/datasets/{datasetId}": {
+      "schema": { "$ref": "#/entities/SyncedDataset" },
+      "description": "Datasets belonging strictly to the authenticated user."
+    },
+    "/users/{userId}/cards/{cardId}": {
+      "schema": { "$ref": "#/entities/SyncedCard" },
+      "description": "Prompt cards belonging strictly to the authenticated user."
+    },
+    "/users/{userId}/presets/{presetId}": {
+      "schema": { "$ref": "#/entities/SyncedPreset" },
+      "description": "Presets belonging strictly to the authenticated user."
+    },
+    "/users/{userId}/folders/{folderId}": {
+      "schema": { "$ref": "#/entities/SyncedFolder" },
+      "description": "Preset folders belonging strictly to the authenticated user."
+    },
+    "/users/{userId}/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/SyncedMedia" },
+      "description": "Compressed image/poster thumbnails belonging strictly to the authenticated user."
+    }
+  }
+}
