@@ -1,6 +1,7 @@
 import {
   Timestamp,
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -48,6 +49,29 @@ export type LoadedCloudState = {
   presets: Preset[];
   folders: Folder[];
 };
+
+export type SyncProgress = {
+  phase: "loading" | "syncing" | "deleting";
+  completed: number;
+  total: number;
+  label: string;
+};
+
+export type SyncOptions = {
+  signal?: AbortSignal;
+  onProgress?: (progress: SyncProgress) => void;
+};
+
+export class SyncCancelledError extends Error {
+  constructor() {
+    super("Sync cancelled.");
+    this.name = "SyncCancelledError";
+  }
+}
+
+function throwIfAborted(signal?: AbortSignal) {
+  if (signal?.aborted) throw new SyncCancelledError();
+}
 
 function shortHash(input: string): string {
   let hash = 2166136261;
@@ -170,9 +194,18 @@ async function listUserCollectionDocs(
  * Loads all private cloud data belonging strictly to `uid`.
  * Never touches or deletes default localStorage or default IndexedDB records.
  */
-export async function loadUserCloudState(uid: string): Promise<LoadedCloudState> {
+export async function loadUserCloudState(
+  uid: string,
+  options?: SyncOptions,
+): Promise<LoadedCloudState> {
+  const signal = options?.signal;
+  const onProgress = options?.onProgress;
+  throwIfAborted(signal);
+
   const safeUid = toSafeDocId(uid, "user");
   const profilePath = `users/${safeUid}/profile/account`;
+  onProgress?.({ phase: "loading", completed: 0, total: 1, label: "Checking cloud account…" });
+
   let profileData: Record<string, unknown> | null = null;
   try {
     const snap = await getDoc(doc(db, "users", safeUid, "profile", "account"));
@@ -180,6 +213,7 @@ export async function loadUserCloudState(uid: string): Promise<LoadedCloudState>
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, profilePath);
   }
+  throwIfAborted(signal);
 
   if (!profileData || !profileData.hasSyncedData) {
     return {
@@ -191,6 +225,7 @@ export async function loadUserCloudState(uid: string): Promise<LoadedCloudState>
     };
   }
 
+  onProgress?.({ phase: "loading", completed: 0, total: 1, label: "Reading synced collections…" });
   const [datasetMap, cardMap, presetMap, folderMap, mediaMap] = await Promise.all([
     listUserCollectionDocs(safeUid, "datasets"),
     listUserCollectionDocs(safeUid, "cards"),
@@ -198,12 +233,25 @@ export async function loadUserCloudState(uid: string): Promise<LoadedCloudState>
     listUserCollectionDocs(safeUid, "folders"),
     listUserCollectionDocs(safeUid, "media"),
   ]);
+  throwIfAborted(signal);
+
+  const totalSteps = Math.max(1, mediaMap.size + cardMap.size + presetMap.size + folderMap.size);
+  let completed = 0;
+  const report = (label: string) => {
+    completed = Math.min(totalSteps, completed + 1);
+    onProgress?.({ phase: "loading", completed, total: totalSteps, label });
+  };
+  onProgress?.({ phase: "loading", completed: 0, total: totalSteps, label: "Restoring synced data…" });
 
   // Cache synced media thumbnails additively into IndexedDB using account-scoped keys
   const localMediaKeyMap = new Map<string, string>();
   for (const [mediaId, raw] of mediaMap.entries()) {
+    throwIfAborted(signal);
     const dataUrl = typeof raw.dataUrl === "string" ? raw.dataUrl : "";
-    if (!dataUrl || !dataUrl.startsWith("data:")) continue;
+    if (!dataUrl || !dataUrl.startsWith("data:")) {
+      report("Loading media…");
+      continue;
+    }
     const scopedKey = `cloud-${safeUid}-${mediaId}`;
     localMediaKeyMap.set(mediaId, scopedKey);
     try {
@@ -215,6 +263,7 @@ export async function loadUserCloudState(uid: string): Promise<LoadedCloudState>
     } catch {
       // Skip unreadable media without breaking text sync
     }
+    report("Loading media…");
   }
 
   const datasetsById = new Map<string, Dataset>();
@@ -229,7 +278,11 @@ export async function loadUserCloudState(uid: string): Promise<LoadedCloudState>
   }
 
   for (const [cardId, raw] of cardMap.entries()) {
-    if (raw.deleted === true) continue;
+    throwIfAborted(signal);
+    if (raw.deleted === true) {
+      report("Loading cards…");
+      continue;
+    }
     const datasetId = clampString(raw.datasetId, 128) || "handmade";
     let page = datasetsById.get(datasetId);
     if (!page) {
@@ -283,13 +336,18 @@ export async function loadUserCloudState(uid: string): Promise<LoadedCloudState>
       images,
     };
     page.items.push(item);
+    report("Loading cards…");
   }
 
   const datasets = Array.from(datasetsById.values()).filter((page) => page.items.length > 0);
 
   const presets: Preset[] = [];
   for (const [presetId, raw] of presetMap.entries()) {
-    if (raw.deleted === true) continue;
+    throwIfAborted(signal);
+    if (raw.deleted === true) {
+      report("Loading presets…");
+      continue;
+    }
     let thumbnail: Thumbnail | undefined;
     const meta = raw.thumbnailMeta && typeof raw.thumbnailMeta === "object"
       ? (raw.thumbnailMeta as Record<string, unknown>)
@@ -326,17 +384,23 @@ export async function loadUserCloudState(uid: string): Promise<LoadedCloudState>
       tags: sanitizeTags(Array.isArray(raw.tags) ? (raw.tags as PresetTag[]) : []),
       ...(thumbnail ? { thumbnail } : {}),
     });
+    report("Loading presets…");
   }
 
   const folders: Folder[] = [];
   for (const [folderId, raw] of folderMap.entries()) {
-    if (raw.deleted === true) continue;
+    throwIfAborted(signal);
+    if (raw.deleted === true) {
+      report("Loading folders…");
+      continue;
+    }
     folders.push({
       id: folderId,
       name: clampString(raw.name, 200) || "Folder",
       createdAt: typeof raw.createdAtMs === "number" ? raw.createdAtMs : Date.now(),
       ...(typeof raw.parentId === "string" && raw.parentId ? { parentId: raw.parentId } : {}),
     });
+    report("Loading folders…");
   }
 
   return {
@@ -396,8 +460,27 @@ export async function syncAllToCloud(
   user: CloudUser,
   snapshot: CloudSnapshot,
   archived: ArchivedIds,
+  options?: SyncOptions,
 ): Promise<{ syncedAt: number }> {
+  const signal = options?.signal;
+  const onProgress = options?.onProgress;
+  throwIfAborted(signal);
+
   const uid = toSafeDocId(user.uid, "user");
+  const totalCards = snapshot.datasets.reduce((sum, page) => sum + page.items.length, 0);
+  const totalArchived =
+    archived.datasets.size + archived.cards.size + archived.folders.size + archived.presets.size;
+  const totalSteps = Math.max(
+    1,
+    snapshot.datasets.length + totalCards + snapshot.folders.length + snapshot.presets.length + totalArchived + 1,
+  );
+  let completed = 0;
+  const report = (label: string) => {
+    completed = Math.min(totalSteps, completed + 1);
+    onProgress?.({ phase: "syncing", completed, total: totalSteps, label });
+  };
+
+  onProgress?.({ phase: "syncing", completed: 0, total: totalSteps, label: "Preparing sync…" });
 
   const [existingDatasets, existingCards, existingPresets, existingFolders, existingMedia] = await Promise.all([
     listUserCollectionDocs(uid, "datasets"),
@@ -406,9 +489,11 @@ export async function syncAllToCloud(
     listUserCollectionDocs(uid, "folders"),
     listUserCollectionDocs(uid, "media"),
   ]);
+  throwIfAborted(signal);
 
   // 1. Sync datasets
   for (const page of snapshot.datasets) {
+    throwIfAborted(signal);
     const datasetId = toSafeDocId(page.id, "dataset");
     const path = `users/${uid}/datasets/${datasetId}`;
     const ref = doc(db, "users", uid, "datasets", datasetId);
@@ -434,9 +519,11 @@ export async function syncAllToCloud(
     } catch (error) {
       handleFirestoreError(error, exists ? OperationType.UPDATE : OperationType.CREATE, path);
     }
+    report("Syncing library…");
 
     // 2. Sync cards in this dataset
     for (const item of page.items) {
+      throwIfAborted(signal);
       const cardId = toSafeDocId(item.id, "card");
       const mediaRefs: Array<Record<string, unknown>> = [];
 
@@ -531,13 +618,18 @@ export async function syncAllToCloud(
       } catch (error) {
         handleFirestoreError(error, cardExists ? OperationType.UPDATE : OperationType.CREATE, cardPath);
       }
+      report("Syncing cards…");
     }
   }
 
-  // Soft-archive removed datasets/cards (never hard-delete)
+  // Soft-archive removed datasets/cards (never hard-delete during regular sync)
   for (const archivedId of archived.datasets) {
+    throwIfAborted(signal);
     const safeId = toSafeDocId(archivedId, "dataset");
-    if (!existingDatasets.has(safeId)) continue;
+    if (!existingDatasets.has(safeId)) {
+      report("Updating library…");
+      continue;
+    }
     try {
       await updateDoc(doc(db, "users", uid, "datasets", safeId), {
         deleted: true,
@@ -546,10 +638,15 @@ export async function syncAllToCloud(
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `users/${uid}/datasets/${safeId}`);
     }
+    report("Updating library…");
   }
   for (const archivedId of archived.cards) {
+    throwIfAborted(signal);
     const safeId = toSafeDocId(archivedId, "card");
-    if (!existingCards.has(safeId)) continue;
+    if (!existingCards.has(safeId)) {
+      report("Updating cards…");
+      continue;
+    }
     try {
       await updateDoc(doc(db, "users", uid, "cards", safeId), {
         deleted: true,
@@ -558,10 +655,12 @@ export async function syncAllToCloud(
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `users/${uid}/cards/${safeId}`);
     }
+    report("Updating cards…");
   }
 
   // 3. Sync folders
   for (const folder of snapshot.folders) {
+    throwIfAborted(signal);
     const folderId = toSafeDocId(folder.id, "folder");
     const folderPath = `users/${uid}/folders/${folderId}`;
     const folderRef = doc(db, "users", uid, "folders", folderId);
@@ -587,10 +686,15 @@ export async function syncAllToCloud(
     } catch (error) {
       handleFirestoreError(error, exists ? OperationType.UPDATE : OperationType.CREATE, folderPath);
     }
+    report("Syncing folders…");
   }
   for (const archivedId of archived.folders) {
+    throwIfAborted(signal);
     const safeId = toSafeDocId(archivedId, "folder");
-    if (!existingFolders.has(safeId)) continue;
+    if (!existingFolders.has(safeId)) {
+      report("Updating folders…");
+      continue;
+    }
     try {
       await updateDoc(doc(db, "users", uid, "folders", safeId), {
         deleted: true,
@@ -599,10 +703,12 @@ export async function syncAllToCloud(
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `users/${uid}/folders/${safeId}`);
     }
+    report("Updating folders…");
   }
 
   // 4. Sync presets
   for (const preset of snapshot.presets) {
+    throwIfAborted(signal);
     const presetId = toSafeDocId(preset.id, "preset");
     let thumbnailMeta: Record<string, unknown> | undefined;
 
@@ -691,10 +797,15 @@ export async function syncAllToCloud(
     } catch (error) {
       handleFirestoreError(error, exists ? OperationType.UPDATE : OperationType.CREATE, presetPath);
     }
+    report("Syncing presets…");
   }
   for (const archivedId of archived.presets) {
+    throwIfAborted(signal);
     const safeId = toSafeDocId(archivedId, "preset");
-    if (!existingPresets.has(safeId)) continue;
+    if (!existingPresets.has(safeId)) {
+      report("Updating presets…");
+      continue;
+    }
     try {
       await updateDoc(doc(db, "users", uid, "presets", safeId), {
         deleted: true,
@@ -703,9 +814,11 @@ export async function syncAllToCloud(
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `users/${uid}/presets/${safeId}`);
     }
+    report("Updating presets…");
   }
 
   // 5. Update private profile doc marking synced state
+  throwIfAborted(signal);
   const profilePath = `users/${uid}/profile/account`;
   const profileRef = doc(db, "users", uid, "profile", "account");
   let profileExists = false;
@@ -714,6 +827,7 @@ export async function syncAllToCloud(
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, profilePath);
   }
+  throwIfAborted(signal);
   const profilePayload = {
     email: clampString(user.email, 320),
     displayName: clampString(user.displayName, 200),
@@ -735,6 +849,82 @@ export async function syncAllToCloud(
   } catch (error) {
     handleFirestoreError(error, profileExists ? OperationType.UPDATE : OperationType.CREATE, profilePath);
   }
+  report("Sync complete");
 
   return { syncedAt: Date.now() };
+}
+
+/**
+ * Deletes all synced cloud documents belonging strictly to `user.uid` in Firestore.
+ * NEVER touches localStorage or default IndexedDB records on the device.
+ */
+export async function deleteUserCloudData(
+  user: CloudUser,
+  options?: SyncOptions,
+): Promise<void> {
+  const signal = options?.signal;
+  const onProgress = options?.onProgress;
+  throwIfAborted(signal);
+
+  const uid = toSafeDocId(user.uid, "user");
+  onProgress?.({ phase: "deleting", completed: 0, total: 1, label: "Scanning synced cloud data…" });
+
+  const subcollections: Array<"datasets" | "cards" | "presets" | "folders" | "media"> = [
+    "cards",
+    "datasets",
+    "presets",
+    "folders",
+    "media",
+  ];
+  const targets: Array<{ sub: "datasets" | "cards" | "presets" | "folders" | "media"; id: string }> = [];
+
+  for (const sub of subcollections) {
+    throwIfAborted(signal);
+    const docsMap = await listUserCollectionDocs(uid, sub);
+    for (const id of docsMap.keys()) {
+      targets.push({ sub, id });
+    }
+  }
+
+  const totalSteps = Math.max(1, targets.length + 1);
+  let completed = 0;
+  const report = (label: string) => {
+    completed = Math.min(totalSteps, completed + 1);
+    onProgress?.({ phase: "deleting", completed, total: totalSteps, label });
+  };
+
+  onProgress?.({ phase: "deleting", completed: 0, total: totalSteps, label: "Deleting synced cloud data…" });
+
+  for (const target of targets) {
+    throwIfAborted(signal);
+    const path = `users/${uid}/${target.sub}/${target.id}`;
+    try {
+      await deleteDoc(doc(db, "users", uid, target.sub, target.id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+    report(`Deleting ${target.sub}…`);
+  }
+
+  throwIfAborted(signal);
+  const profilePath = `users/${uid}/profile/account`;
+  const profileRef = doc(db, "users", uid, "profile", "account");
+  let profileExists = false;
+  try {
+    profileExists = (await getDoc(profileRef)).exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, profilePath);
+  }
+  if (profileExists) {
+    try {
+      await updateDoc(profileRef, {
+        hasSyncedData: false,
+        updatedAt: serverTimestamp(),
+        lastSyncedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, profilePath);
+    }
+  }
+  report("Synced data deleted");
 }

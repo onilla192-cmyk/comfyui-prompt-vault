@@ -39,8 +39,147 @@ export function VaultApp() {
             {notice.text}
           </p>
         ) : null}
+        <SyncProgressBanner />
+        <DeleteCloudDataDialog />
       </div>
     </ErrorBoundary>
+  );
+}
+
+function SyncProgressBanner() {
+  const syncStatus = useVault((s) => s.syncStatus);
+  const syncProgress = useVault((s) => s.syncProgress);
+  const cancelSync = useVault((s) => s.cancelSync);
+  const notice = useVault((s) => s.notice);
+  const screen = useVault((s) => s.screen);
+
+  const isBusy = syncStatus === "loading" || syncStatus === "syncing" || syncStatus === "deleting";
+  if (!isBusy) return null;
+
+  const isDeleting = syncStatus === "deleting" || syncProgress?.phase === "deleting";
+  const percent =
+    syncProgress && syncProgress.total > 0
+      ? Math.min(100, Math.round((syncProgress.completed / syncProgress.total) * 100))
+      : 0;
+  const hasFooter =
+    screen.name === "preset" || screen.name === "presets" || screen.name === "card" || screen.name === "favorites";
+  const bottomClass = notice
+    ? hasFooter
+      ? "bottom-36 lg:bottom-5"
+      : "bottom-20 lg:bottom-5"
+    : hasFooter
+      ? "bottom-20 lg:bottom-5"
+      : "bottom-5";
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={`fixed left-1/2 z-40 w-[min(22rem,calc(100%-2rem))] -translate-x-1/2 rounded-2xl border border-white/[0.12] bg-[#1e1e21]/95 px-3.5 py-2.5 shadow-2xl backdrop-blur-md lg:right-5 lg:left-auto lg:translate-x-0 ${bottomClass}`}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="truncate font-semibold text-[#f5f5f7]">
+              {syncProgress?.label ||
+                (isDeleting ? "Deleting synced data…" : syncStatus === "loading" ? "Loading cloud…" : "Syncing…")}
+            </span>
+            <span className="shrink-0 tabular-nums text-[#a1a1a6]">{percent}%</span>
+          </div>
+          <div
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={percent}
+            className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]"
+          >
+            <div
+              className={`h-full rounded-full transition-[width] duration-150 ${
+                isDeleting ? "bg-[#ff453a]" : "bg-[#0a84ff]"
+              }`}
+              style={{ width: `${Math.max(4, percent)}%` }}
+            />
+          </div>
+          <p className="mt-1 text-[10px] tabular-nums text-[#8e8e93]">
+            {syncProgress ? `${syncProgress.completed} / ${syncProgress.total}` : "Starting…"}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => cancelSync()}
+          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-white/[0.12] bg-white/[0.06] px-2.5 text-xs font-medium text-[#e5e5ea] transition-colors hover:bg-white/[0.14]"
+        >
+          <X className="size-3.5 shrink-0" />
+          <span>Cancel</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function DeleteCloudDataDialog() {
+  const open = useVault((s) => s.deleteCloudConfirmOpen);
+  const cloudUser = useVault((s) => s.cloudUser);
+  const close = useVault((s) => s.closeDeleteCloudConfirm);
+  const deleteSyncedData = useVault((s) => s.deleteSyncedData);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, close]);
+
+  if (!open || !cloudUser) return null;
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+      onClick={close}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="delete-cloud-title"
+        onClick={(event) => event.stopPropagation()}
+        className="w-full max-w-sm rounded-2xl border border-white/[0.12] bg-[#1e1e21] p-5 shadow-2xl"
+      >
+        <div className="flex items-start gap-3">
+          <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-[#ff453a]/30 bg-[#ff453a]/15 text-[#ff857e]">
+            <Trash2 className="size-4" />
+          </span>
+          <div className="min-w-0">
+            <h2 id="delete-cloud-title" className="text-[15px] font-semibold text-[#f5f5f7]">
+              Delete synced cloud data?
+            </h2>
+            <p className="mt-1.5 text-[13px] leading-relaxed text-[#a1a1a6]">
+              Are you sure you want to permanently remove all cards, presets, folders, and images synced to{" "}
+              <span className="font-medium text-[#e5e5ea]">{cloudUser.email}</span>? Your local browser data on this
+              device will stay untouched.
+            </p>
+          </div>
+        </div>
+        <div className="mt-5 flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={close}
+            className="min-h-[38px] rounded-xl border border-white/[0.12] bg-white/[0.06] px-4 text-[13px] font-semibold text-[#e5e5ea] transition-colors hover:bg-white/[0.12]"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => void deleteSyncedData()}
+            className="min-h-[38px] rounded-xl border border-[#ff453a]/50 bg-[#ff453a] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#ff5e54]"
+          >
+            Delete synced data
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }
 

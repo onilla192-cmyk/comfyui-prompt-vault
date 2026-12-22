@@ -266,7 +266,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'importedAt', 'deleted', 'updatedAt']);
-      allow delete: if false;
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(datasetId);
     }
 
     // Private per-user prompt cards
@@ -288,7 +288,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['datasetId', 'name', 'prompt', 'hookedPrompts', 'favorited', 'fromPreset', 'deleted', 'mediaRefs', 'updatedAt']);
-      allow delete: if false;
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(cardId);
     }
 
     // Private per-user presets
@@ -310,7 +310,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'prompt', 'createdAtMs', 'folderId', 'starred', 'deleted', 'tags', 'thumbnailMeta', 'updatedAt']);
-      allow delete: if false;
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(presetId);
     }
 
     // Private per-user folders
@@ -332,7 +332,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'createdAtMs', 'parentId', 'deleted', 'updatedAt']);
-      allow delete: if false;
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(folderId);
     }
 
     // Private per-user media thumbnails/posters (size-bounded)
@@ -354,7 +354,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['mimeType', 'filename', 'dataUrl', 'width', 'height', 'size', 'isPoster', 'updatedAt']);
-      allow delete: if false;
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(mediaId);
     }
   }
 }
