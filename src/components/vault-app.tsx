@@ -23,10 +23,20 @@ export function VaultApp() {
 
   return (
     <ErrorBoundary>
-      <div className="min-h-screen bg-bg text-fg">
-        {screen.name === "card" ? <CardDetail id={screen.id} /> : null}
-        {screen.name === "preset" ? <PresetDetailView id={screen.id} /> : null}
-        {screen.name === "vault" || screen.name === "favorites" || screen.name === "presets" ? <Library /> : null}
+      <div
+        className={`fixed inset-0 flex flex-col overflow-hidden text-fg ${
+          screen.name === "vault" || screen.name === "favorites" ? "bg-[#111113]" : "bg-bg"
+        }`}
+      >
+        <div
+          className={`min-h-0 flex-1 overflow-x-hidden overscroll-contain [touch-action:pan-y] ${
+            screen.name === "presets" ? "overflow-y-hidden" : "overflow-y-auto"
+          }`}
+        >
+          {screen.name === "card" ? <CardDetail id={screen.id} /> : null}
+          {screen.name === "preset" ? <PresetDetailView id={screen.id} /> : null}
+          {screen.name === "vault" || screen.name === "favorites" || screen.name === "presets" ? <Library /> : null}
+        </div>
         {notice ? (
           <p
             role="status"
@@ -53,10 +63,8 @@ function SyncProgressBanner() {
   const notice = useVault((s) => s.notice);
   const screen = useVault((s) => s.screen);
 
-  const isBusy = syncStatus === "loading" || syncStatus === "syncing" || syncStatus === "deleting";
-  if (!isBusy) return null;
-
-  const isDeleting = syncStatus === "deleting" || syncProgress?.phase === "deleting";
+  const isDeleting = syncStatus === "deleting";
+  if (!isDeleting) return null;
   const percent =
     syncProgress && syncProgress.total > 0
       ? Math.min(100, Math.round((syncProgress.completed / syncProgress.total) * 100))
@@ -250,10 +258,10 @@ function Library() {
 
   return (
     <div
-      className={`flex min-h-screen w-full flex-col ${
+      className={`flex w-full flex-col ${
         mode === "presets"
-          ? "px-3 pt-2.5 pb-0 lg:px-7 lg:pt-5 lg:pb-6"
-          : "app-shell bg-[#111113] px-5 pt-5 pb-28 sm:px-7"
+          ? "h-full min-h-0 overflow-hidden px-3 pt-2.5 pb-0 lg:px-7 lg:pt-5 lg:pb-6"
+          : "app-shell min-h-full px-5 pt-5 pb-28 sm:px-7"
       }`}
     >
       {mode === "presets" ? (
@@ -924,6 +932,7 @@ function CardDetail({ id }: { id: string }) {
   const datasets = useVault((s) => s.datasets);
   const returnTo = useVault((s) => s.returnTo);
   const goBack = useVault((s) => s.goBack);
+  const updateCardTitle = useVault((s) => s.updateCardTitle);
   const updateCardPrompt = useVault((s) => s.updateCardPrompt);
   const updateCardHookedPrompts = useVault((s) => s.updateCardHookedPrompts);
   const toggleCardFavorite = useVault((s) => s.toggleCardFavorite);
@@ -935,6 +944,7 @@ function CardDetail({ id }: { id: string }) {
   const item = allCards(datasets).find((entry) => entry.id === id);
   const backLabel = returnTo?.screen.name === "favorites" ? "Favorites" : "Library";
 
+  const [title, setTitle] = useState(item?.name ?? "");
   const [prompt, setPrompt] = useState(item?.prompt ?? "");
   const [hookedPrompts, setHookedPrompts] = useState(item?.hookedPrompts ?? "");
   const [url, setUrl] = useState<string | null>(null);
@@ -959,6 +969,10 @@ function CardDetail({ id }: { id: string }) {
   const activeImage = item?.images[0] ?? null;
   const isVideo = isVideoMime(activeImage?.mimeType);
   const hasHookedPrompts = hookedPrompts.trim().length > 0;
+
+  useEffect(() => {
+    setTitle(item?.name ?? "");
+  }, [item?.name, item?.id]);
 
   useEffect(() => {
     setPrompt(item?.prompt ?? "");
@@ -1222,6 +1236,35 @@ function CardDetail({ id }: { id: string }) {
 
       {/* Main Content Workspace */}
       <main className="mx-auto w-full max-w-[1400px] px-3.5 pt-4 pb-28 sm:px-6 sm:pt-6 sm:pb-12 lg:px-8">
+        <div className="mb-4 sm:mb-5">
+          <input
+            type="text"
+            value={title}
+            maxLength={300}
+            aria-label="Card title"
+            placeholder="Untitled card"
+            onChange={(event) => {
+              setTitle(event.target.value);
+              updateCardTitle(id, event.target.value);
+            }}
+            onBlur={() => {
+              const trimmed = title.trim();
+              if (!trimmed) {
+                setTitle("Untitled card");
+                updateCardTitle(id, "Untitled card");
+              } else if (trimmed !== title) {
+                setTitle(trimmed);
+                updateCardTitle(id, trimmed);
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.currentTarget.blur();
+              }
+            }}
+            className="w-full rounded-xl border border-transparent bg-transparent px-2.5 py-1.5 text-xl font-semibold tracking-tight text-[#f5f5f7] placeholder:text-[#6e6e73] transition-colors hover:border-white/[0.08] hover:bg-white/[0.03] focus:border-[#0a84ff]/60 focus:bg-[#1c1c1e] focus:outline-none sm:text-2xl"
+          />
+        </div>
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:items-start lg:gap-8">
           {/* Left Column: Reference Image / Video Upload & Preview */}
           <section aria-label="Card media" className="flex flex-col">

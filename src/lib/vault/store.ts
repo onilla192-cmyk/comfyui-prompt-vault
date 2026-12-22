@@ -157,6 +157,7 @@ type State = {
   setSelected: (ids: string[]) => void;
   importFile: (file: File, options: { useImages: boolean; usePrompts: boolean; skipDuplicates: boolean }) => Promise<string>;
   addCard: (prompt: string, file: File | null) => Promise<void>;
+  updateCardTitle: (id: string, name: string) => void;
   updateCardPrompt: (id: string, prompt: string) => void;
   updateCardHookedPrompts: (id: string, hookedPrompts: string) => void;
   toggleCardFavorite: (id: string) => void;
@@ -792,6 +793,20 @@ export const useVault = create<State>((set, get) => {
             : get().returnTo,
       });
       get().toast("Card created.");
+    },
+    updateCardTitle: (id, name) => {
+      const nextName = name.slice(0, 300);
+      const datasets = get().datasets.map((page) => ({
+        ...page,
+        items: page.items.map((item) => (item.id === id ? { ...item, name: nextName } : item)),
+      }));
+      if (get().cloudUser) {
+        set({ datasets });
+        scheduleAutoSync(true);
+        return;
+      }
+      writeDatasets(datasets);
+      set({ datasets });
     },
     updateCardPrompt: (id, prompt) => {
       const datasets = get().datasets.map((page) => ({

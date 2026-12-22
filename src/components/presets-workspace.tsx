@@ -669,7 +669,7 @@ export function PresetsWorkspace({
   );
 
   return (
-    <div className="presets-studio mt-0 flex flex-1 flex-col lg:mt-4 lg:min-h-[calc(100dvh-116px)] lg:flex-row lg:overflow-hidden lg:rounded-2xl lg:border lg:border-white/[0.09] lg:bg-[#18181a]">
+    <div className="presets-studio mt-0 flex min-h-0 flex-1 flex-col overflow-hidden lg:mt-4 lg:min-h-0 lg:flex-row lg:rounded-2xl lg:border lg:border-white/[0.09] lg:bg-[#18181a]">
       {/* Desktop Left Sidebar */}
       <aside
         aria-label="Preset folders and views"

@@ -18,6 +18,11 @@
 @layer base {
   html,
   body {
+    height: 100%;
+    height: 100dvh;
+    width: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
     background: var(--color-bg);
     color: var(--color-fg);
     font-family: var(--font-sans);
@@ -403,7 +408,7 @@
 
 /* Restore the native-feeling iOS dark UI from the previous Prompt Vault design. */
 :root { color-scheme: dark; }
-html, body { background:#1c1c1e; color:#f5f5f7; font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif; }
+html, body { height:100%; height:100dvh; width:100%; overflow:hidden; overscroll-behavior:none; background:#1c1c1e; color:#f5f5f7; font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif; }
 body { min-width:320px; }
 .app-shell { max-width:none; width:100%; padding-top:18px; }
 .app-header { min-height:54px; border-color:rgba(255,255,255,.12); }
