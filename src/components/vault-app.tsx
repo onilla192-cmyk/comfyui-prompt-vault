@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { getBlob } from "@/lib/vault/db";
 import { allCards, useVault } from "@/lib/vault/store";
 import type { VaultItem } from "@/lib/vault/types";
-import { Copy, Image as ImageIcon, ImagePlus } from "lucide-react";
+import { Copy, Image as ImageIcon, ImagePlus, Menu, X } from "lucide-react";
 import { PresetDetailView } from "./preset-detail-view";
 import { PresetsWorkspace } from "./presets-workspace";
 
@@ -58,50 +58,88 @@ function Library() {
   const setScreen = useVault((s) => s.setScreen);
   const folderId = useVault((s) => s.folderId);
   const setFolderId = useVault((s) => s.setFolderId);
+  const [navOpen, setNavOpen] = useState(false);
   const mode = screen.name === "presets" ? "presets" : "vault";
 
+  useEffect(() => {
+    if (!navOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setNavOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [navOpen]);
+
   return (
-    <div
-      className={`flex min-h-screen w-full flex-col ${
-        mode === "presets"
-          ? "px-3 pt-2.5 pb-0 lg:px-7 lg:pt-5 lg:pb-6"
-          : "app-shell px-5 pt-5 pb-28 sm:px-7"
-      }`}
-    >
-      <header
-        className={`app-header border-b border-line ${
-          mode === "presets"
-            ? "hidden flex-row items-end justify-between gap-3 pb-5 lg:flex"
-            : "flex flex-col gap-4 pb-5 sm:flex-row sm:items-end sm:justify-between"
-        }`}
-      >
-        <h1 className="font-display truncate text-4xl leading-none">Prompt Vault</h1>
-        <div className="flex shrink-0 gap-1" role="tablist">
-          <Tab active={mode === "vault"} onClick={() => setScreen({ name: "vault" })}>
-            Library
-          </Tab>
-          <Tab active={mode === "presets"} onClick={() => setScreen({ name: "presets" })}>
-            Presets
-          </Tab>
+    <>
+      <header className="fixed inset-x-0 top-0 z-40 border-b border-white/[0.08] bg-[#1c1c1e]/95 backdrop-blur-md">
+        <div className="flex h-14 items-center gap-3 px-4 sm:px-6">
+          <button
+            type="button"
+            aria-label={navOpen ? "Close navigation menu" : "Open navigation menu"}
+            aria-expanded={navOpen}
+            aria-controls="main-navigation"
+            onClick={() => setNavOpen((open) => !open)}
+            className="grid size-10 shrink-0 place-items-center rounded-xl text-[#f5f5f7] transition-colors hover:bg-white/[0.08] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a84ff]"
+          >
+            {navOpen ? <X className="size-5" aria-hidden="true" /> : <Menu className="size-5" aria-hidden="true" />}
+          </button>
+          <h1 className="font-display truncate text-xl leading-none">Prompt Vault</h1>
         </div>
       </header>
-      {mode === "vault" ? <VaultGrid /> : <PresetsWorkspace folderId={folderId} setFolderId={setFolderId} />}
-      {mode === "vault" ? <VaultDock /> : null}
-    </div>
-  );
-}
 
-function Tab({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={active}
-      onClick={onClick}
-      className={`h-10 border-b px-1 text-sm ${active ? "border-accent text-fg" : "border-transparent text-muted"}`}
-    >
-      {children}
-    </button>
+      {navOpen ? (
+        <div className="fixed inset-0 z-30 bg-black/45" onClick={() => setNavOpen(false)}>
+          <nav
+            id="main-navigation"
+            aria-label="Main navigation"
+            onClick={(event) => event.stopPropagation()}
+            className="fixed top-14 left-0 z-40 w-[min(20rem,88vw)] rounded-b-2xl border border-white/[0.1] bg-[#242426] p-2 shadow-2xl"
+          >
+            <p className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#8e8e93]">Workspace</p>
+            <button
+              type="button"
+              aria-current={mode === "vault" ? "page" : undefined}
+              onClick={() => {
+                setScreen({ name: "vault" });
+                setNavOpen(false);
+              }}
+              className={`flex h-11 w-full items-center justify-between rounded-xl px-3 text-sm font-medium transition-colors hover:bg-white/[0.06] ${
+                mode === "vault" ? "bg-white/[0.08] text-[#f5f5f7]" : "text-[#c7c7cc]"
+              }`}
+            >
+              Library
+              {mode === "vault" ? <span className="text-xs text-[#0a84ff]">Current</span> : null}
+            </button>
+            <button
+              type="button"
+              aria-current={mode === "presets" ? "page" : undefined}
+              onClick={() => {
+                setScreen({ name: "presets" });
+                setNavOpen(false);
+              }}
+              className={`flex h-11 w-full items-center justify-between rounded-xl px-3 text-sm font-medium transition-colors hover:bg-white/[0.06] ${
+                mode === "presets" ? "bg-white/[0.08] text-[#f5f5f7]" : "text-[#c7c7cc]"
+              }`}
+            >
+              Presets
+              {mode === "presets" ? <span className="text-xs text-[#0a84ff]">Current</span> : null}
+            </button>
+          </nav>
+        </div>
+      ) : null}
+
+      <div
+        className={`flex min-h-screen w-full flex-col ${
+          mode === "presets"
+            ? "px-3 pt-16 pb-0 lg:px-7 lg:pb-6"
+            : "px-5 pt-16 pb-28 sm:px-7"
+        }`}
+      >
+        {mode === "vault" ? <VaultGrid /> : <PresetsWorkspace folderId={folderId} setFolderId={setFolderId} />}
+        {mode === "vault" ? <VaultDock /> : null}
+      </div>
+    </>
   );
 }
 
