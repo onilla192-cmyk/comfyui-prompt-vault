@@ -3,12 +3,14 @@ export type MediaRef = {
   cacheKey: string;
   filename: string;
   mimeType: string;
+  posterKey?: string;
 };
 
 export type VaultItem = {
   id: string;
   name: string;
   prompt: string;
+  hookedPrompts?: string;
   images: MediaRef[];
 };
 

@@ -7,10 +7,13 @@ import {
   ensureSeed,
   fileToThumbnail,
   importDatasetRecords,
+  isImageOrMp4,
+  isVideoMime,
   loadFolders,
   loadPresets,
   migrateLegacyBrowserData,
   newId,
+  putBlob,
   readDatasets,
   removeFolderRecord,
   removePreset,
@@ -18,6 +21,7 @@ import {
   saveFolder,
   savePreset,
   validateDatasetFile,
+  videoPosterBlob,
   writeDatasets,
   cleanPreset,
 } from "./db";
@@ -63,6 +67,9 @@ type State = {
   importFile: (file: File, options: { useImages: boolean; usePrompts: boolean; skipDuplicates: boolean }) => Promise<string>;
   addCard: (prompt: string, file: File | null) => Promise<void>;
   updateCardPrompt: (id: string, prompt: string) => void;
+  updateCardHookedPrompts: (id: string, hookedPrompts: string) => void;
+  setCardImage: (id: string, file: File) => Promise<void>;
+  clearCardImage: (id: string) => Promise<void>;
   deleteCards: (ids: string[]) => Promise<void>;
   clearLibrary: () => Promise<void>;
   convertCard: (id: string) => Promise<void>;
@@ -190,6 +197,90 @@ export const useVault = create<State>((set, get) => ({
     writeDatasets(datasets);
     set({ datasets });
   },
+  updateCardHookedPrompts: (id, hookedPrompts) => {
+    const datasets = get().datasets.map((page) => ({
+      ...page,
+      items: page.items.map((item) => (item.id === id ? { ...item, hookedPrompts } : item)),
+    }));
+    writeDatasets(datasets);
+    set({ datasets });
+  },
+  setCardImage: async (id, file) => {
+    if (!isImageOrMp4(file)) throw new Error("Choose an image or an MP4 video.");
+    if (file.size > 16 * 1024 * 1024) throw new Error("Choose a file smaller than 16 MB.");
+    const target = get()
+      .datasets.flatMap((page) => page.items)
+      .find((item) => item.id === id);
+    if (!target) throw new Error("Card not found.");
+    const hadMedia = target.images.length > 0;
+    const isVideo = isVideoMime(file.type);
+    const removedKeys = target.images.flatMap((image) =>
+      image.posterKey ? [image.cacheKey, image.posterKey] : [image.cacheKey],
+    );
+    const cacheKey = newId("media");
+    await putBlob(cacheKey, file);
+    let posterKey: string | undefined;
+    if (isVideo) {
+      try {
+        const poster = await videoPosterBlob(file);
+        posterKey = newId("poster");
+        await putBlob(posterKey, poster.blob);
+      } catch {
+        posterKey = undefined;
+      }
+    }
+    const nextMedia = {
+      id: newId("ref"),
+      cacheKey,
+      filename: file.name || (isVideo ? "video.mp4" : "image"),
+      mimeType: file.type || "image/png",
+      ...(posterKey ? { posterKey } : {}),
+    };
+    const datasets = get().datasets.map((page) => ({
+      ...page,
+      items: page.items.map((item) => (item.id === id ? { ...item, images: [nextMedia] } : item)),
+    }));
+    writeDatasets(datasets);
+    const stillUsed = new Set(
+      datasets
+        .flatMap((page) => page.items)
+        .flatMap((item) => item.images.flatMap((image) => (image.posterKey ? [image.cacheKey, image.posterKey] : [image.cacheKey]))),
+    );
+    await deleteBlobs(removedKeys.filter((key) => !stillUsed.has(key)));
+    set({ datasets });
+    get().toast(
+      isVideo
+        ? hadMedia
+          ? "Video updated."
+          : "Video added."
+        : hadMedia
+          ? "Image updated."
+          : "Image added.",
+    );
+  },
+  clearCardImage: async (id) => {
+    const target = get()
+      .datasets.flatMap((page) => page.items)
+      .find((item) => item.id === id);
+    if (!target || !target.images.length) return;
+    const wasVideo = isVideoMime(target.images[0]?.mimeType);
+    const removedKeys = target.images.flatMap((image) =>
+      image.posterKey ? [image.cacheKey, image.posterKey] : [image.cacheKey],
+    );
+    const datasets = get().datasets.map((page) => ({
+      ...page,
+      items: page.items.map((item) => (item.id === id ? { ...item, images: [] } : item)),
+    }));
+    writeDatasets(datasets);
+    const stillUsed = new Set(
+      datasets
+        .flatMap((page) => page.items)
+        .flatMap((item) => item.images.flatMap((image) => (image.posterKey ? [image.cacheKey, image.posterKey] : [image.cacheKey]))),
+    );
+    await deleteBlobs(removedKeys.filter((key) => !stillUsed.has(key)));
+    set({ datasets });
+    get().toast(wasVideo ? "Video cleared." : "Image cleared.");
+  },
   deleteCards: async (ids) => {
     const idSet = new Set(ids);
     const removed: VaultItem[] = [];
@@ -205,7 +296,11 @@ export const useVault = create<State>((set, get) => ({
       .filter((page) => page.id === "starters" || page.items.length || page.id === "handmade");
     const cleaned = datasets.filter((page) => page.items.length > 0);
     writeDatasets(cleaned);
-    await deleteBlobs(removed.flatMap((item) => item.images.map((image) => image.cacheKey)));
+    await deleteBlobs(
+      removed.flatMap((item) =>
+        item.images.flatMap((image) => (image.posterKey ? [image.cacheKey, image.posterKey] : [image.cacheKey])),
+      ),
+    );
     const screen = get().screen;
     const leaving = screen.name === "card" && idSet.has(screen.id);
     set({
@@ -234,13 +329,27 @@ export const useVault = create<State>((set, get) => ({
       const { getBlob } = await import("./db");
       const blob = await getBlob(ref.cacheKey);
       if (blob) {
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => (typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Could not copy the image.")));
-          reader.onerror = () => reject(reader.error);
-          reader.readAsDataURL(blob);
-        });
-        thumbnail = { dataUrl, width: 0, height: 0, type: blob.type || ref.mimeType, size: blob.size };
+        const readDataUrl = (input: Blob) =>
+          new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => (typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Could not copy the media.")));
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(input);
+          });
+        const dataUrl = await readDataUrl(blob);
+        let posterDataUrl: string | undefined;
+        if (isVideoMime(ref.mimeType || blob.type) && ref.posterKey) {
+          const posterBlob = await getBlob(ref.posterKey);
+          if (posterBlob) posterDataUrl = await readDataUrl(posterBlob);
+        }
+        thumbnail = {
+          dataUrl,
+          ...(posterDataUrl ? { posterDataUrl } : {}),
+          width: 0,
+          height: 0,
+          type: blob.type || ref.mimeType,
+          size: blob.size,
+        };
       }
     }
     const preset: Preset = {

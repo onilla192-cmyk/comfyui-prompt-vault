@@ -356,9 +356,27 @@ export async function importDatasetRecords(options: {
 export async function createCard(prompt: string, file: File | null) {
   const images: VaultItem["images"] = [];
   if (file) {
+    if (!isImageOrMp4(file)) throw new Error("Choose an image or an MP4 video.");
+    if (file.size > 16 * 1024 * 1024) throw new Error("Choose a file smaller than 16 MB.");
     const cacheKey = uid("media");
     await putBlob(cacheKey, file);
-    images.push({ id: uid("ref"), cacheKey, filename: file.name || "image", mimeType: file.type || "image/png" });
+    let posterKey: string | undefined;
+    if (isVideoMime(file.type)) {
+      try {
+        const poster = await videoPosterBlob(file);
+        posterKey = uid("poster");
+        await putBlob(posterKey, poster.blob);
+      } catch {
+        posterKey = undefined;
+      }
+    }
+    images.push({
+      id: uid("ref"),
+      cacheKey,
+      filename: file.name || (isVideoMime(file.type) ? "video.mp4" : "image"),
+      mimeType: file.type || "image/png",
+      ...(posterKey ? { posterKey } : {}),
+    });
   }
   const item: VaultItem = {
     id: uid("item"),
@@ -414,6 +432,10 @@ export function ensureSeed() {
     })),
   };
   writeDatasets([dataset]);
+}
+
+export function isVideoMime(mimeType?: string) {
+  return !!mimeType && (mimeType === "video/mp4" || mimeType.startsWith("video/"));
 }
 
 export function isImageOrMp4(file: File) {
@@ -472,14 +494,14 @@ function blobToDataUrl(blob: Blob) {
   });
 }
 
-function videoPoster(file: File) {
+export function videoPosterBlob(file: Blob) {
   const url = URL.createObjectURL(file);
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
   video.preload = "auto";
   video.src = url;
-  return new Promise<{ dataUrl: string; width: number; height: number }>((resolve, reject) => {
+  return new Promise<{ blob: Blob; width: number; height: number }>((resolve, reject) => {
     video.addEventListener(
       "loadeddata",
       () => {
@@ -498,9 +520,18 @@ function videoPoster(file: File) {
           return;
         }
         ctx.drawImage(video, 0, 0);
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
-        URL.revokeObjectURL(url);
-        resolve({ dataUrl, width: canvas.width, height: canvas.height });
+        canvas.toBlob(
+          (blob) => {
+            URL.revokeObjectURL(url);
+            if (!blob) {
+              reject(new Error("Could not create the video thumbnail."));
+              return;
+            }
+            resolve({ blob, width: canvas.width, height: canvas.height });
+          },
+          "image/jpeg",
+          0.82,
+        );
       },
       { once: true },
     );
@@ -513,6 +544,15 @@ function videoPoster(file: File) {
       { once: true },
     );
   });
+}
+
+async function videoPoster(file: File) {
+  const poster = await videoPosterBlob(file);
+  return {
+    dataUrl: await blobToDataUrl(poster.blob),
+    width: poster.width,
+    height: poster.height,
+  };
 }
 
 export function newId(prefix: string) {

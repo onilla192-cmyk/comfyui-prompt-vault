@@ -1259,34 +1259,29 @@ export function PresetsWorkspace({
         >
           <div className="min-h-0 overflow-hidden">
             <div className="space-y-3 rounded-t-2xl border-t border-white/[0.14] bg-[#1e1e21]/98 px-3.5 pt-3.5 pb-3.5 shadow-[0_-18px_42px_rgba(0,0,0,0.55)] backdrop-blur-xl">
-              {/* Brand & Tab Switcher (Prompt Vault | Library | Presets) */}
-              <div className="flex items-center justify-between gap-3 border-b border-white/[0.1] pb-3">
-                <h1 className="truncate text-[22px] leading-none font-semibold tracking-[-0.03em] text-[#f5f5f7]">
-                  Prompt Vault
-                </h1>
-                <div className="flex shrink-0 items-center gap-1.5" role="tablist">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={false}
-                    onClick={() => {
-                      setMobileDockOpen(false);
-                      setScreen({ name: "vault" });
-                    }}
-                    className="h-9 rounded-[11px] border border-transparent px-3.5 text-sm font-semibold text-[#98989f] active:bg-white/[0.06] active:text-[#f5f5f7]"
-                  >
-                    Library
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={true}
-                    onClick={() => setMobileDockOpen(false)}
-                    className="h-9 rounded-[11px] border border-[#0a84ff]/45 bg-[#0a84ff]/16 px-3.5 text-sm font-semibold text-white"
-                  >
-                    Presets
-                  </button>
-                </div>
+              {/* Tab Switcher (Library | Presets) */}
+              <div className="grid grid-cols-2 gap-1.5 border-b border-white/[0.1] pb-3" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={false}
+                  onClick={() => {
+                    setMobileDockOpen(false);
+                    setScreen({ name: "vault" });
+                  }}
+                  className="h-9 rounded-[11px] border border-transparent px-3.5 text-sm font-semibold text-[#98989f] active:bg-white/[0.06] active:text-[#f5f5f7]"
+                >
+                  Library
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={true}
+                  onClick={() => setMobileDockOpen(false)}
+                  className="h-9 rounded-[11px] border border-[#0a84ff]/45 bg-[#0a84ff]/16 px-3.5 text-sm font-semibold text-white"
+                >
+                  Presets
+                </button>
               </div>
 
               {/* Optional Parent Back Bar when inside a subfolder */}

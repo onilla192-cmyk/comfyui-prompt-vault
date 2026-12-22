@@ -1,30 +1,20 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { getBlob } from "@/lib/vault/db";
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { getBlob, isImageOrMp4, isVideoMime, videoPosterBlob } from "@/lib/vault/db";
 import { allCards, useVault } from "@/lib/vault/store";
 import type { VaultItem } from "@/lib/vault/types";
-import { Copy, Image as ImageIcon, ImagePlus, Menu, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, Copy, Film, Image as ImageIcon, ImagePlus, Layers, Link2, Maximize2, Minimize2, Trash2, Upload, X } from "lucide-react";
 import { PresetDetailView } from "./preset-detail-view";
 import { PresetsWorkspace } from "./presets-workspace";
 
-const APP_VERSION = "1.0.0";
-
 export function VaultApp() {
   const boot = useVault((state) => state.boot);
-  const ready = useVault((state) => state.ready);
   const notice = useVault((state) => state.notice);
   const screen = useVault((state) => state.screen);
 
   useEffect(() => {
     void boot();
   }, [boot]);
-
-  if (!ready) {
-    return (
-      <main className="grid min-h-screen place-items-center bg-bg text-muted">
-        <p>Opening the vault…</p>
-      </main>
-    );
-  }
 
   return (
     <div className="min-h-screen bg-bg text-fg">
@@ -35,20 +25,14 @@ export function VaultApp() {
         <p
           role="status"
           className={`fixed left-1/2 z-50 w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 rounded-2xl border border-line px-4 py-3 text-sm ${
-            screen.name === "preset" || screen.name === "presets" ? "bottom-20 lg:bottom-5" : "bottom-5"
+            screen.name === "preset" || screen.name === "presets" || screen.name === "card"
+              ? "bottom-20 lg:bottom-5"
+              : "bottom-5"
           } ${notice.error ? "bg-danger text-paper" : "bg-paper text-ink"}`}
         >
           {notice.text}
         </p>
       ) : null}
-      <footer
-        aria-label="Application version"
-        className="pointer-events-none fixed inset-x-0 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-10 flex justify-center px-4"
-      >
-        <span className="rounded-full border border-line bg-bg/90 px-2.5 py-1 text-[10px] font-medium tracking-wide text-muted backdrop-blur-sm">
-          Prompt Vault v{APP_VERSION}
-        </span>
-      </footer>
     </div>
   );
 }
@@ -58,88 +42,45 @@ function Library() {
   const setScreen = useVault((s) => s.setScreen);
   const folderId = useVault((s) => s.folderId);
   const setFolderId = useVault((s) => s.setFolderId);
-  const [navOpen, setNavOpen] = useState(false);
   const mode = screen.name === "presets" ? "presets" : "vault";
 
-  useEffect(() => {
-    if (!navOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setNavOpen(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [navOpen]);
-
   return (
-    <>
-      <header className="fixed inset-x-0 top-0 z-40 border-b border-white/[0.08] bg-[#1c1c1e]/95 backdrop-blur-md">
-        <div className="flex h-14 items-center gap-3 px-4 sm:px-6">
-          <button
-            type="button"
-            aria-label={navOpen ? "Close navigation menu" : "Open navigation menu"}
-            aria-expanded={navOpen}
-            aria-controls="main-navigation"
-            onClick={() => setNavOpen((open) => !open)}
-            className="grid size-10 shrink-0 place-items-center rounded-xl text-[#f5f5f7] transition-colors hover:bg-white/[0.08] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a84ff]"
-          >
-            {navOpen ? <X className="size-5" aria-hidden="true" /> : <Menu className="size-5" aria-hidden="true" />}
-          </button>
-          <h1 className="font-display truncate text-xl leading-none">Prompt Vault</h1>
-        </div>
-      </header>
-
-      {navOpen ? (
-        <div className="fixed inset-0 z-30 bg-black/45" onClick={() => setNavOpen(false)}>
-          <nav
-            id="main-navigation"
-            aria-label="Main navigation"
-            onClick={(event) => event.stopPropagation()}
-            className="fixed top-14 left-0 z-40 w-[min(20rem,88vw)] rounded-b-2xl border border-white/[0.1] bg-[#242426] p-2 shadow-2xl"
-          >
-            <p className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#8e8e93]">Workspace</p>
-            <button
-              type="button"
-              aria-current={mode === "vault" ? "page" : undefined}
-              onClick={() => {
-                setScreen({ name: "vault" });
-                setNavOpen(false);
-              }}
-              className={`flex h-11 w-full items-center justify-between rounded-xl px-3 text-sm font-medium transition-colors hover:bg-white/[0.06] ${
-                mode === "vault" ? "bg-white/[0.08] text-[#f5f5f7]" : "text-[#c7c7cc]"
-              }`}
-            >
+    <div
+      className={`flex min-h-screen w-full flex-col ${
+        mode === "presets"
+          ? "px-3 pt-2.5 pb-0 lg:px-7 lg:pt-5 lg:pb-6"
+          : "app-shell px-5 pt-5 pb-28 sm:px-7"
+      }`}
+    >
+      {mode === "presets" ? (
+        <header className="app-header hidden items-center justify-end border-b border-line pb-4 lg:flex">
+          <div className="flex shrink-0 gap-1" role="tablist">
+            <Tab active={false} onClick={() => setScreen({ name: "vault" })}>
               Library
-              {mode === "vault" ? <span className="text-xs text-[#0a84ff]">Current</span> : null}
-            </button>
-            <button
-              type="button"
-              aria-current={mode === "presets" ? "page" : undefined}
-              onClick={() => {
-                setScreen({ name: "presets" });
-                setNavOpen(false);
-              }}
-              className={`flex h-11 w-full items-center justify-between rounded-xl px-3 text-sm font-medium transition-colors hover:bg-white/[0.06] ${
-                mode === "presets" ? "bg-white/[0.08] text-[#f5f5f7]" : "text-[#c7c7cc]"
-              }`}
-            >
+            </Tab>
+            <Tab active={true} onClick={() => setScreen({ name: "presets" })}>
               Presets
-              {mode === "presets" ? <span className="text-xs text-[#0a84ff]">Current</span> : null}
-            </button>
-          </nav>
-        </div>
+            </Tab>
+          </div>
+        </header>
       ) : null}
+      {mode === "vault" ? <VaultGrid /> : <PresetsWorkspace folderId={folderId} setFolderId={setFolderId} />}
+      {mode === "vault" ? <VaultDock /> : null}
+    </div>
+  );
+}
 
-      <div
-        className={`flex min-h-screen w-full flex-col ${
-          mode === "presets"
-            ? "px-3 pt-16 pb-0 lg:px-7 lg:pb-6"
-            : "px-5 pt-16 pb-28 sm:px-7"
-        }`}
-      >
-        {mode === "vault" ? <VaultGrid /> : <PresetsWorkspace folderId={folderId} setFolderId={setFolderId} />}
-        {mode === "vault" ? <VaultDock /> : null}
-      </div>
-    </>
+function Tab({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      onClick={onClick}
+      className={`h-10 border-b px-1 text-sm ${active ? "border-accent text-fg" : "border-transparent text-muted"}`}
+    >
+      {children}
+    </button>
   );
 }
 
@@ -154,35 +95,49 @@ function VaultGrid() {
   const cards = allCards(datasets);
 
   return (
-    <section className={`mt-2${grid ? " board is-grid" : ""}`}>
-      <button type="button" onClick={() => setCreating(true)} className="row">
-        <ImagePlus className="size-5 text-muted" />
-        <span>
-          <strong>New card</strong>
-          <p>Add a prompt and an optional image.</p>
+    <section className={grid ? "board is-grid mt-0!" : "mt-0"}>
+      <button
+        type="button"
+        onClick={() => setCreating(true)}
+        className={
+          grid
+            ? "flex h-full min-h-[180px] w-full flex-col items-center justify-center gap-2.5 rounded-2xl border border-line bg-surface p-5 text-center transition-colors hover:border-white/25 hover:bg-[#343438]"
+            : "mb-3 flex w-full max-w-sm items-center gap-3.5 rounded-2xl border border-line bg-surface px-4 py-3.5 text-left transition-colors hover:border-white/25 hover:bg-[#343438]"
+        }
+      >
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/[0.06] text-muted">
+          <ImagePlus className="size-5" />
+        </span>
+        <span className="min-w-0">
+          <strong className="block text-sm font-semibold text-fg">New card</strong>
+          <p className="mt-0.5 text-xs text-muted">Add a prompt and an optional image.</p>
         </span>
       </button>
-      {cards.map((item, index) => (
+      {cards.map((item) => (
         <button
           key={item.id}
           type="button"
           onClick={() => (selectMode ? toggleSelected(item.id) : setScreen({ name: "card", id: item.id }))}
           className={`row ${selected.includes(item.id) ? "bg-surface" : ""}`}
         >
-          <Thumb item={item} index={index + 1} />
+          <Thumb item={item} />
         </button>
       ))}
-      {!cards.length ? <p className="py-10 text-sm text-muted">No cards yet.</p> : null}
       {creating ? <CreateCard onClose={() => setCreating(false)} /> : null}
     </section>
   );
 }
 
-function Thumb({ item, index }: { item: VaultItem; index: number }) {
+function Thumb({ item }: { item: VaultItem }) {
   const [url, setUrl] = useState<string | null>(null);
-  const key = item.images[0]?.cacheKey;
+  const media = item.images[0];
+  const isVideo = isVideoMime(media?.mimeType);
+  const key = isVideo ? media?.posterKey : media?.cacheKey;
   useEffect(() => {
-    if (!key) return;
+    if (!key) {
+      setUrl(null);
+      return;
+    }
     let alive = true;
     let objectUrl = "";
     void getBlob(key).then((blob) => {
@@ -197,19 +152,30 @@ function Thumb({ item, index }: { item: VaultItem; index: number }) {
   }, [key]);
   return (
     <>
-      <span className="thumb">
-        {url ? <img src={url} alt="" loading="lazy" decoding="async" /> : <span className="preset-image-placeholder"><ImageIcon aria-hidden="true" /></span>}
+      <span className="thumb relative">
+        {url ? (
+          <img src={url} alt="" loading="lazy" decoding="async" />
+        ) : (
+          <span className="preset-image-placeholder">
+            {isVideo ? <Film aria-hidden="true" /> : <ImageIcon aria-hidden="true" />}
+          </span>
+        )}
+        {isVideo ? (
+          <span className="absolute top-2 left-2 inline-flex items-center gap-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[10.5px] font-medium text-[#f5f5f7] backdrop-blur-xs">
+            <Film className="size-3" />
+            <span>MP4</span>
+          </span>
+        ) : null}
       </span>
       <span className="min-w-0 text-left">
-        <span className="text-xs tabular-nums text-muted">{String(index).padStart(2, "0")}</span>
-        <strong className="mt-1 block">{item.name || "Untitled"}</strong>
-        <p>{item.prompt || "No prompt yet"}</p>
+        <strong className="block">{item.name || "Untitled"}</strong>
       </span>
     </>
   );
 }
 
 function VaultDock() {
+  const setScreen = useVault((s) => s.setScreen);
   const toggleSelect = useVault((s) => s.toggleSelect);
   const selectMode = useVault((s) => s.selectMode);
   const selected = useVault((s) => s.selected);
@@ -229,6 +195,31 @@ function VaultDock() {
         onClose={closeMenu}
         menu={
           <>
+            <p className="menu-label">Navigate</p>
+            <div className="grid grid-cols-2 gap-1 px-1.5 pt-1 pb-1.5" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={true}
+                onClick={closeMenu}
+                className="h-9 rounded-[10px] border border-[#0a84ff]/45 bg-[#0a84ff]/16 text-[13px] font-semibold text-white"
+              >
+                Library
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={false}
+                onClick={() => {
+                  closeMenu();
+                  setScreen({ name: "presets" });
+                }}
+                className="h-9 rounded-[10px] border border-transparent text-[13px] font-semibold text-[#98989f] transition-colors hover:bg-white/[0.06] hover:text-[#f5f5f7]"
+              >
+                Presets
+              </button>
+            </div>
+            <div className="mx-1.5 my-1 h-px bg-white/[0.08]" />
             <p className="menu-label">Library</p>
             <button type="button" className="menu-item" onClick={() => { closeMenu(); setImporting(true); }}>Import</button>
             <button type="button" className="menu-item danger" onClick={() => { closeMenu(); setConfirmClear(true); }}>Clear library</button>
@@ -300,14 +291,6 @@ function DockShell({ open, onClose, menu, bar }: { open: boolean; onClose: () =>
       ) : null}
       <div className="dock-bar">{bar}</div>
     </div>
-  );
-}
-
-function DockButton({ children, onClick }: { children: ReactNode; onClick: () => void }) {
-  return (
-    <button type="button" onClick={onClick} className="btn">
-      {children}
-    </button>
   );
 }
 
@@ -398,149 +381,935 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
 function CreateCard({ onClose }: { onClose: () => void }) {
   const addCard = useVault((s) => s.addCard);
   const toast = useVault((s) => s.toast);
+  const inputRef = useRef<HTMLInputElement>(null);
   const [prompt, setPrompt] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState("");
+  const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => () => {
-    if (preview) URL.revokeObjectURL(preview);
-  }, [preview]);
+  const wordCount = prompt.trim() ? prompt.trim().split(/\s+/).length : 0;
+  const canCreate = !busy && (!!prompt.trim() || !!file);
 
-  return (
-    <Modal title="New card" onClose={onClose}>
-      <label className="flex cursor-pointer items-center justify-center rounded-xl bg-bg text-sm text-muted">
-        {preview ? <img src={preview} alt="" className="block h-auto w-full" /> : <span className="flex h-36 items-center">Optional image</span>}
-        <input
-          hidden
-          type="file"
-          accept="image/*"
-          onChange={(event) => {
-            const next = event.target.files?.[0] ?? null;
-            setFile(next);
-            setPreview(next ? URL.createObjectURL(next) : "");
-          }}
-        />
-      </label>
-      <textarea
-        value={prompt}
-        onChange={(event) => setPrompt(event.target.value)}
-        rows={6}
-        placeholder="Prompt"
-        className="mt-3 w-full rounded-xl bg-bg p-3 text-sm outline-none ring-1 ring-line"
-      />
-      <div className="mt-4 flex justify-end gap-2">
-        <button type="button" className="h-11 px-4 text-sm" onClick={onClose}>
-          Cancel
-        </button>
-        <button
-          type="button"
-          disabled={busy || (!prompt.trim() && !file)}
-          className="h-11 rounded-full bg-accent px-4 text-sm text-ink disabled:opacity-40"
-          onClick={() => {
-            setBusy(true);
-            void addCard(prompt, file)
-              .then(onClose)
-              .catch((reason: unknown) => toast(reason instanceof Error ? reason.message : "Could not create the card.", true))
-              .finally(() => setBusy(false));
-          }}
-        >
-          Create card
-        </button>
-      </div>
-    </Modal>
+  const previewIsVideo = !!file && isVideoMime(file.type);
+
+  useEffect(() => {
+    if (!file) {
+      setPreview("");
+      return;
+    }
+    let alive = true;
+    let objectUrl = "";
+    if (isVideoMime(file.type)) {
+      void videoPosterBlob(file)
+        .then((poster) => {
+          if (!alive) return;
+          objectUrl = URL.createObjectURL(poster.blob);
+          setPreview(objectUrl);
+        })
+        .catch(() => {
+          if (alive) setPreview("");
+        });
+    } else {
+      objectUrl = URL.createObjectURL(file);
+      setPreview(objectUrl);
+    }
+    return () => {
+      alive = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [file]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  function selectFile(next: File | null) {
+    if (next && !isImageOrMp4(next)) {
+      toast("Choose an image or an MP4 video.", true);
+      return;
+    }
+    if (next && next.size > 16 * 1024 * 1024) {
+      toast("Choose a file smaller than 16 MB.", true);
+      return;
+    }
+    setFile(next);
+  }
+
+  function handleDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setDragging(false);
+    const next = event.dataTransfer.files?.[0] ?? null;
+    if (next) selectFile(next);
+  }
+
+  function handleCreate() {
+    if (!canCreate) return;
+    setBusy(true);
+    void addCard(prompt, file)
+      .then(onClose)
+      .catch((reason: unknown) => toast(reason instanceof Error ? reason.message : "Could not create the card.", true))
+      .finally(() => setBusy(false));
+  }
+
+  if (typeof document === "undefined") return null;
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-40 grid place-items-center bg-black/70 p-4 backdrop-blur-[2px]"
+      onClick={onClose}
+    >
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-label="New card"
+        onClick={(event) => event.stopPropagation()}
+        className="flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-white/[0.12] bg-[#222225] text-[#f5f5f7] shadow-2xl"
+      >
+        {/* Header */}
+        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-white/[0.08] px-5 py-4">
+          <div className="min-w-0">
+            <h2 className="text-[17px] leading-snug font-semibold tracking-tight text-[#f5f5f7]">New card</h2>
+            <p className="mt-0.5 text-xs text-[#98989f]">Add an optional image or MP4 and a prompt.</p>
+          </div>
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={onClose}
+            className="-mt-1 -mr-1 grid size-8 shrink-0 place-items-center rounded-lg text-[#98989f] transition-colors hover:bg-white/[0.08] hover:text-[#f5f5f7]"
+          >
+            <X className="size-4" />
+          </button>
+        </header>
+
+        {/* Body */}
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          {/* Fixed-height Media Upload Box */}
+          <div>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[#a1a1aa]">
+                Media <span className="font-normal text-[#6e6e73]">(optional)</span>
+              </span>
+              {file ? (
+                <div className="flex items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => inputRef.current?.click()}
+                    className="font-medium text-[#409cff] transition-colors hover:text-[#66b2ff]"
+                  >
+                    Replace
+                  </button>
+                  <span aria-hidden="true" className="text-white/15">
+                    ·
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => selectFile(null)}
+                    className="inline-flex items-center gap-1 font-medium text-[#ff6961] transition-colors hover:text-[#ff857e]"
+                  >
+                    <Trash2 className="size-3" />
+                    <span>Remove</span>
+                  </button>
+                </div>
+              ) : null}
+            </div>
+
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => inputRef.current?.click()}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  inputRef.current?.click();
+                }
+              }}
+              onDragOver={(event) => {
+                event.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={handleDrop}
+              className={`relative flex h-48 w-full cursor-pointer items-center justify-center overflow-hidden rounded-xl border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a84ff] ${
+                dragging
+                  ? "border-dashed border-[#0a84ff] bg-[#0a84ff]/10"
+                  : preview
+                    ? "border-white/[0.12] bg-[#161618] p-2 hover:border-white/[0.22]"
+                    : "border-dashed border-white/[0.16] bg-[#18181b] hover:border-white/[0.28] hover:bg-[#1d1d21]"
+              }`}
+            >
+              {preview ? (
+                <>
+                  <img
+                    src={preview}
+                    alt={file?.name || "Selected card media"}
+                    className="h-full w-full rounded-lg object-contain"
+                  />
+                  {previewIsVideo ? (
+                    <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[10.5px] font-medium text-[#f5f5f7] backdrop-blur-xs">
+                      <Film className="size-3" />
+                      <span>MP4</span>
+                    </span>
+                  ) : null}
+                </>
+              ) : previewIsVideo ? (
+                <div className="flex flex-col items-center gap-2 px-4 text-center">
+                  <span className="grid size-10 place-items-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-[#98989f]">
+                    <Film className="size-4" />
+                  </span>
+                  <p className="text-[13px] font-medium text-[#e5e5ea]">MP4 selected</p>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center gap-2 px-4 text-center">
+                  <span className="grid size-10 place-items-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-[#98989f]">
+                    <Upload className="size-4" />
+                  </span>
+                  <div>
+                    <p className="text-[13px] font-medium text-[#e5e5ea]">Click or drop an image or MP4</p>
+                    <p className="mt-0.5 text-[11.5px] text-[#7c7c82]">PNG, JPG, WebP, GIF, or MP4</p>
+                  </div>
+                </div>
+              )}
+
+              <input
+                ref={inputRef}
+                hidden
+                type="file"
+                accept="image/*,video/mp4"
+                onChange={(event) => {
+                  const next = event.target.files?.[0] ?? null;
+                  event.target.value = "";
+                  if (next) selectFile(next);
+                }}
+              />
+            </div>
+
+            {file ? (
+              <p className="mt-1.5 truncate text-[11.5px] text-[#7c7c82]" title={file.name}>
+                {file.name}
+              </p>
+            ) : null}
+          </div>
+
+          {/* Prompt Editor */}
+          <div>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <label htmlFor="new-card-prompt" className="text-xs font-medium text-[#a1a1aa]">
+                Prompt
+              </label>
+              <span className="text-[11px] tabular-nums text-[#7c7c82]">
+                {wordCount} word{wordCount === 1 ? "" : "s"} · {prompt.length} char{prompt.length === 1 ? "" : "s"}
+              </span>
+            </div>
+            <textarea
+              id="new-card-prompt"
+              value={prompt}
+              onChange={(event) => setPrompt(event.target.value)}
+              onKeyDown={(event) => {
+                if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                  event.preventDefault();
+                  handleCreate();
+                }
+              }}
+              rows={5}
+              placeholder="Write or paste your prompt…"
+              className="w-full resize-none rounded-xl border border-white/[0.12] bg-[#161618] p-3 text-base leading-relaxed text-[#f5f5f7] placeholder:text-[#6e6e73] transition-colors focus:border-[#0a84ff] focus:outline-none sm:text-sm"
+            />
+          </div>
+        </div>
+
+        {/* Footer Actions */}
+        <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-white/[0.08] bg-[#1d1d20] px-5 py-3.5">
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-10 rounded-xl border border-white/[0.12] bg-[#2a2a2e] px-4 text-[13px] font-medium text-[#e5e5ea] transition-colors hover:bg-[#343438]"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={!canCreate}
+            onClick={handleCreate}
+            className="h-10 rounded-xl bg-[#0a84ff] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#2994ff] disabled:opacity-40"
+          >
+            {busy ? "Creating…" : "Create card"}
+          </button>
+        </footer>
+      </section>
+    </div>,
+    document.body,
   );
+}
+
+function copyCardText(text: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText) {
+    return navigator.clipboard.writeText(text).then(
+      () => true,
+      () => copyCardTextFallback(text),
+    );
+  }
+  return Promise.resolve(copyCardTextFallback(text));
+}
+
+function copyCardTextFallback(text: string): boolean {
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.top = "0";
+  area.style.left = "0";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.focus();
+  area.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  area.remove();
+  return ok;
 }
 
 function CardDetail({ id }: { id: string }) {
   const datasets = useVault((s) => s.datasets);
   const goBack = useVault((s) => s.goBack);
   const updateCardPrompt = useVault((s) => s.updateCardPrompt);
+  const updateCardHookedPrompts = useVault((s) => s.updateCardHookedPrompts);
+  const setCardImage = useVault((s) => s.setCardImage);
+  const clearCardImage = useVault((s) => s.clearCardImage);
   const deleteCards = useVault((s) => s.deleteCards);
   const convertCard = useVault((s) => s.convertCard);
   const toast = useVault((s) => s.toast);
   const item = allCards(datasets).find((entry) => entry.id === id);
+
   const [prompt, setPrompt] = useState(item?.prompt ?? "");
+  const [hookedPrompts, setHookedPrompts] = useState(item?.hookedPrompts ?? "");
   const [url, setUrl] = useState<string | null>(null);
+  const [posterUrl, setPosterUrl] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [copiedAll, setCopiedAll] = useState(false);
+  const [hookedCopied, setHookedCopied] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [promptExpanded, setPromptExpanded] = useState(false);
+  const [hookedExpanded, setHookedExpanded] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const fullscreenTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const hookedTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const copiedTimerRef = useRef<number | null>(null);
+  const copiedAllTimerRef = useRef<number | null>(null);
+  const hookedCopiedTimerRef = useRef<number | null>(null);
+
+  const activeImage = item?.images[0] ?? null;
+  const isVideo = isVideoMime(activeImage?.mimeType);
+  const hasHookedPrompts = hookedPrompts.trim().length > 0;
 
   useEffect(() => {
     setPrompt(item?.prompt ?? "");
   }, [item?.prompt, item?.id]);
 
   useEffect(() => {
-    const key = item?.images[0]?.cacheKey;
-    if (!key) return;
+    setHookedPrompts(item?.hookedPrompts ?? "");
+  }, [item?.hookedPrompts, item?.id]);
+
+  useEffect(() => {
+    const key = activeImage?.cacheKey;
+    const posterKey = activeImage?.posterKey;
+    if (!key) {
+      setUrl(null);
+      setPosterUrl(null);
+      return;
+    }
     let objectUrl = "";
+    let nextPosterUrl = "";
     let alive = true;
     void getBlob(key).then((blob) => {
       if (!blob || !alive) return;
       objectUrl = URL.createObjectURL(blob);
       setUrl(objectUrl);
     });
+    if (posterKey) {
+      void getBlob(posterKey).then((blob) => {
+        if (!blob || !alive) return;
+        nextPosterUrl = URL.createObjectURL(blob);
+        setPosterUrl(nextPosterUrl);
+      });
+    } else {
+      setPosterUrl(null);
+    }
     return () => {
       alive = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (nextPosterUrl) URL.revokeObjectURL(nextPosterUrl);
     };
-  }, [item?.images]);
+  }, [activeImage?.cacheKey, activeImage?.posterKey]);
+
+  useEffect(() => {
+    if (!promptExpanded) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const el = fullscreenTextareaRef.current;
+    if (el) {
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPromptExpanded(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [promptExpanded]);
+
+  useEffect(() => {
+    if (!hookedExpanded) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const el = hookedTextareaRef.current;
+    if (el) {
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setHookedExpanded(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [hookedExpanded]);
+
+  useEffect(() => {
+    if (!lightboxOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setLightboxOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lightboxOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current) window.clearTimeout(copiedTimerRef.current);
+      if (copiedAllTimerRef.current) window.clearTimeout(copiedAllTimerRef.current);
+      if (hookedCopiedTimerRef.current) window.clearTimeout(hookedCopiedTimerRef.current);
+    };
+  }, []);
 
   if (!item) {
     return (
-      <main className="mx-auto max-w-3xl px-4 py-8">
-        <button type="button" className="text-sm text-accent" onClick={() => goBack()}>
-          Back
+      <main className="mx-auto flex min-h-screen max-w-2xl flex-col items-start justify-center px-5 py-12">
+        <button
+          type="button"
+          onClick={() => goBack()}
+          className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/[0.12] bg-[#242426] px-3.5 text-sm font-medium text-[#f5f5f7] hover:bg-[#2c2c2e]"
+        >
+          <ArrowLeft className="size-4 text-[#0a84ff]" />
+          <span>Back</span>
         </button>
-        <p className="mt-6">This card is no longer in the library.</p>
+        <p className="mt-6 text-sm text-[#98989f]">This card is no longer in the library.</p>
       </main>
     );
   }
 
+  function handleCopy() {
+    navigator.vibrate?.(15);
+    setCopied(true);
+    if (copiedTimerRef.current) window.clearTimeout(copiedTimerRef.current);
+    copiedTimerRef.current = window.setTimeout(() => setCopied(false), 1500);
+    void copyCardText(prompt).then((ok) => {
+      if (!ok) {
+        setCopied(false);
+        toast("Could not copy the prompt.", true);
+        return;
+      }
+      toast("Prompt copied.");
+    });
+  }
+
+  function handleCopyAll() {
+    navigator.vibrate?.(15);
+    const combined = [hookedPrompts.trim(), prompt.trim()].filter(Boolean).join("\n\n");
+    setCopiedAll(true);
+    if (copiedAllTimerRef.current) window.clearTimeout(copiedAllTimerRef.current);
+    copiedAllTimerRef.current = window.setTimeout(() => setCopiedAll(false), 1500);
+    void copyCardText(combined).then((ok) => {
+      if (!ok) {
+        setCopiedAll(false);
+        toast("Could not copy prompts.", true);
+        return;
+      }
+      toast("All prompts copied.");
+    });
+  }
+
+  function handleCopyHooked() {
+    navigator.vibrate?.(15);
+    setHookedCopied(true);
+    if (hookedCopiedTimerRef.current) window.clearTimeout(hookedCopiedTimerRef.current);
+    hookedCopiedTimerRef.current = window.setTimeout(() => setHookedCopied(false), 1500);
+    void copyCardText(hookedPrompts).then((ok) => {
+      if (!ok) {
+        setHookedCopied(false);
+        toast("Could not copy hooked prompts.", true);
+        return;
+      }
+      toast("Hooked prompts copied.");
+    });
+  }
+
+  function handleImageUpload(file: File | null) {
+    if (!file) return;
+    if (!isImageOrMp4(file)) {
+      toast("Choose an image or an MP4 video.", true);
+      return;
+    }
+    if (file.size > 16 * 1024 * 1024) {
+      toast("Choose a file smaller than 16 MB.", true);
+      return;
+    }
+    setUploading(true);
+    void setCardImage(id, file)
+      .catch((reason: unknown) => toast(reason instanceof Error ? reason.message : "Could not upload media.", true))
+      .finally(() => setUploading(false));
+  }
+
+  function handleDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setDragging(false);
+    const file = event.dataTransfer.files?.[0] ?? null;
+    if (file) handleImageUpload(file);
+  }
+
   return (
-    <main className="mx-auto grid min-h-screen max-w-5xl gap-6 px-4 py-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-      <div>
-        <button type="button" className="text-sm text-accent" onClick={() => goBack()}>
-          ← Library
-        </button>
-        <h1 className="mt-3 font-display text-3xl">{item.name}</h1>
-        <div className="mt-4 overflow-hidden rounded-2xl bg-surface ring-1 ring-line">
-          {url ? <img src={url} alt="" className="block h-auto w-full" /> : <p className="p-8 text-sm text-muted">No image on this card.</p>}
+    <div className="min-h-screen bg-[#161618] text-[#f5f5f7]">
+      {/* Sticky Minimal Top Navigation Bar */}
+      <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-[#1c1c1e]/92 backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-[1400px] items-center justify-between gap-2 px-3.5 sm:px-6 lg:px-8">
+          <button
+            type="button"
+            onClick={() => goBack()}
+            className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl px-2 text-[14px] font-medium text-[#e5e5ea] transition-colors hover:bg-white/[0.06] hover:text-white active:bg-white/[0.08] sm:px-2.5"
+          >
+            <ArrowLeft className="size-4 shrink-0 text-[#0a84ff]" />
+            <span>Library</span>
+          </button>
+
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                void convertCard(id).catch((reason: unknown) =>
+                  toast(reason instanceof Error ? reason.message : "Could not convert.", true),
+                );
+              }}
+              className="inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.11] bg-[#262629] px-3 text-[13px] font-medium text-[#e5e5ea] transition-colors hover:border-white/[0.2] hover:bg-[#303034]"
+            >
+              <Layers className="size-4 text-[#98989f]" />
+              <span>Make preset</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCopy}
+              className={`hidden h-10 items-center gap-1.5 whitespace-nowrap rounded-xl px-4 text-[13px] font-semibold transition-colors sm:inline-flex ${
+                copied ? "bg-[#30d158] text-[#0b1f10]" : "bg-[#0a84ff] text-white hover:bg-[#2994ff]"
+              }`}
+            >
+              {copied ? <Check className="size-4 stroke-[2.5]" /> : <Copy className="size-4" />}
+              <span>{copied ? "Copied" : "Copy prompt"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCopyAll}
+              className={`hidden h-10 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3.5 text-[13px] font-semibold transition-colors sm:inline-flex ${
+                copiedAll
+                  ? "border-[#30d158] bg-[#30d158] text-[#0b1f10]"
+                  : "border-[#0a84ff]/40 bg-[#0a84ff]/15 text-[#66b2ff] hover:bg-[#0a84ff]/25"
+              }`}
+            >
+              {copiedAll ? <Check className="size-4 stroke-[2.5]" /> : <Copy className="size-4" />}
+              <span>{copiedAll ? "Copied all" : "Copy All"}</span>
+            </button>
+
+            <button
+              type="button"
+              aria-label="Delete card"
+              onClick={() => setConfirmDelete(true)}
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#ff453a]/35 bg-[#ff453a]/10 px-3 text-[13px] font-medium text-[#ff6961] transition-colors hover:bg-[#ff453a]/20"
+            >
+              <Trash2 className="size-4" />
+              <span className="hidden sm:inline">Delete</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content Workspace */}
+      <main className="mx-auto w-full max-w-[1400px] px-3.5 pt-4 pb-28 sm:px-6 sm:pt-6 sm:pb-12 lg:px-8">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:items-start lg:gap-8">
+          {/* Left Column: Reference Image / Video Upload & Preview */}
+          <section aria-label="Card media" className="flex flex-col">
+            <div
+              onDragOver={(event) => {
+                event.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={handleDrop}
+              className={`overflow-hidden rounded-2xl border transition-colors ${
+                dragging
+                  ? "border-dashed border-[#0a84ff] bg-[#0a84ff]/10"
+                  : activeImage
+                    ? "border-white/[0.1] bg-[#111113]"
+                    : "border-dashed border-white/[0.16] bg-[#1c1c1e] hover:border-white/[0.28] hover:bg-[#222225]"
+              }`}
+            >
+              <div className="relative h-56 lg:h-80">
+                {activeImage && url && isVideo ? (
+                  <div className="flex h-full w-full items-center justify-center p-2">
+                    <video
+                      src={url}
+                      poster={posterUrl || undefined}
+                      controls
+                      loop
+                      playsInline
+                      preload="metadata"
+                      className="h-full w-full rounded-xl object-contain"
+                    />
+                  </div>
+                ) : activeImage && url ? (
+                  <div className="group relative flex h-full w-full items-center justify-center p-2">
+                    <button
+                      type="button"
+                      aria-label="Expand image"
+                      onClick={() => setLightboxOpen(true)}
+                      className="flex h-full w-full items-center justify-center overflow-hidden rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a84ff]"
+                    >
+                      <img
+                        src={url}
+                        alt=""
+                        className="h-full w-full rounded-xl object-contain"
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Expand image"
+                      onClick={() => setLightboxOpen(true)}
+                      className="absolute top-3.5 right-3.5 grid size-9 place-items-center rounded-xl border border-white/15 bg-black/65 text-white backdrop-blur-sm transition-opacity hover:bg-black/80 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+                    >
+                      <Maximize2 className="size-4" />
+                    </button>
+                  </div>
+                ) : activeImage ? (
+                  <div className="grid h-full w-full place-items-center text-sm text-[#8e8e93]">
+                    {isVideo ? "Loading video…" : "Loading image…"}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0a84ff] disabled:opacity-60"
+                  >
+                    <span className="grid size-12 place-items-center rounded-2xl border border-white/[0.1] bg-white/[0.04] text-[#98989f]">
+                      <Upload className="size-5" />
+                    </span>
+                    <div>
+                      <p className="text-[15px] font-medium text-[#f5f5f7]">
+                        {uploading ? "Uploading media…" : "Add an image or MP4"}
+                      </p>
+                      <p className="mt-1 text-xs text-[#8e8e93]">Click or drop PNG, JPG, WebP, GIF, or MP4</p>
+                    </div>
+                  </button>
+                )}
+              </div>
+
+              {activeImage ? (
+                <div className="flex items-center justify-between gap-3 border-t border-white/[0.08] bg-[#19191c] px-3 py-2">
+                  <span className="min-w-0 truncate text-xs text-[#8e8e93]" title={activeImage.filename}>
+                    {activeImage.filename}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={uploading}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#242426] px-2.5 text-xs font-medium text-[#e5e5ea] transition-colors hover:bg-[#2f2f33] disabled:opacity-50"
+                    >
+                      <Upload className="size-3.5 text-[#98989f]" />
+                      <span>{uploading ? "Uploading…" : "Replace"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void clearCardImage(id).catch((reason: unknown) =>
+                          toast(reason instanceof Error ? reason.message : "Could not clear media.", true),
+                        );
+                      }}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#ff453a]/30 bg-[#ff453a]/10 px-2.5 text-xs font-medium text-[#ff6961] transition-colors hover:bg-[#ff453a]/20"
+                    >
+                      <Trash2 className="size-3.5" />
+                      <span>{isVideo ? "Clear video" : "Clear image"}</span>
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              <input
+                ref={fileInputRef}
+                hidden
+                type="file"
+                accept="image/*,video/mp4"
+                onChange={(event) => {
+                  const next = event.target.files?.[0] ?? null;
+                  event.target.value = "";
+                  handleImageUpload(next);
+                }}
+              />
+            </div>
+          </section>
+
+          {/* Right Column: Hooked Prompts Subheader + Click-to-Expand Prompt Box */}
+          <section aria-label="Prompt editor" className="flex flex-col">
+            <div className="flex flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#1c1c1e] transition-colors hover:border-white/[0.2]">
+              <button
+                type="button"
+                aria-label="Open Hooked Prompts"
+                onClick={() => setHookedExpanded(true)}
+                className={`flex w-full items-center justify-between gap-3 border-b px-4 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0a84ff] sm:px-5 ${
+                  hasHookedPrompts
+                    ? "border-[#0a84ff]/35 bg-[#0a84ff]/20 hover:bg-[#0a84ff]/28"
+                    : "border-white/[0.08] bg-[#19191c] hover:bg-[#232327]"
+                }`}
+              >
+                <span className="inline-flex min-w-0 items-center gap-2">
+                  <Link2 className={`size-3.5 shrink-0 ${hasHookedPrompts ? "text-[#66b2ff]" : "text-[#98989f]"}`} />
+                  <span
+                    className={`truncate text-[13px] ${
+                      hasHookedPrompts ? "font-semibold text-[#e5f1ff]" : "font-medium text-[#e5e5ea]"
+                    }`}
+                  >
+                    Hooked Prompts
+                  </span>
+                </span>
+                <ChevronRight className={`size-4 shrink-0 ${hasHookedPrompts ? "text-[#66b2ff]" : "text-[#8e8e93]"}`} />
+              </button>
+              <button
+                type="button"
+                aria-label="Open full-screen prompt editor"
+                onClick={() => setPromptExpanded(true)}
+                className="group relative flex min-h-[240px] w-full flex-1 cursor-text flex-col items-start justify-start p-4 text-left transition-colors hover:bg-[#202023] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0a84ff] sm:p-5 lg:min-h-[calc(100dvh-184px)]"
+              >
+                <span
+                  className={`block w-full whitespace-pre-wrap break-words font-sans text-[16px] leading-[1.65] sm:text-[15px] ${
+                    prompt ? "text-[#f5f5f7]" : "text-[#6e6e73]"
+                  }`}
+                >
+                  {prompt || "Write or paste your prompt…"}
+                </span>
+              </button>
+            </div>
+          </section>
+        </div>
+      </main>
+
+      {/* Mobile Sticky Thumb-Zone Copy Bar */}
+      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-white/[0.1] bg-[#1c1c1e]/92 px-3.5 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-xl sm:hidden">
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={handleCopy}
+            className={`flex h-12 w-full items-center justify-center gap-2 rounded-xl text-[15px] font-semibold transition-colors active:scale-[0.99] ${
+              copied ? "bg-[#30d158] text-[#0b1f10]" : "bg-[#0a84ff] text-white active:bg-[#2994ff]"
+            }`}
+          >
+            {copied ? <Check className="size-4 stroke-[2.5]" /> : <Copy className="size-4" />}
+            <span>{copied ? "Copied" : "Copy prompt"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleCopyAll}
+            className={`flex h-12 w-full items-center justify-center gap-2 rounded-xl border text-[15px] font-semibold transition-colors active:scale-[0.99] ${
+              copiedAll
+                ? "border-[#30d158] bg-[#30d158] text-[#0b1f10]"
+                : "border-[#0a84ff]/40 bg-[#0a84ff]/15 text-[#66b2ff] active:bg-[#0a84ff]/25"
+            }`}
+          >
+            {copiedAll ? <Check className="size-4 stroke-[2.5]" /> : <Copy className="size-4" />}
+            <span>{copiedAll ? "Copied all" : "Copy All"}</span>
+          </button>
         </div>
       </div>
-      <div className="flex flex-col">
-        <div className="mb-3 flex flex-wrap gap-2">
-          <DockButton
-            onClick={() => {
-              void navigator.clipboard.writeText(prompt).then(() => toast("Prompt copied."));
-            }}
-          >
-            <Copy className="size-4" /> Copy
-          </DockButton>
-          <DockButton
-            onClick={() => {
-              void convertCard(id).catch((reason: unknown) => toast(reason instanceof Error ? reason.message : "Could not convert.", true));
-            }}
-          >
-            Make preset
-          </DockButton>
-          <DockButton
-            onClick={() => {
-              if (confirm("Delete this card?")) void deleteCards([id]);
-            }}
-          >
-            Delete
-          </DockButton>
-        </div>
-        <textarea
-          value={prompt}
-          aria-label="Prompt"
-          onChange={(event) => {
-            setPrompt(event.target.value);
-            updateCardPrompt(id, event.target.value);
+
+      {/* Fullscreen Prompt Editor */}
+      {promptExpanded && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Full-screen prompt editor"
+              className="fixed inset-0 z-50 flex flex-col bg-[#161618] text-[#f5f5f7]"
+            >
+              <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#1c1c1e]/95 px-3.5 backdrop-blur-md sm:px-6">
+                <button
+                  type="button"
+                  onClick={() => setPromptExpanded(false)}
+                  className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/[0.11] bg-[#262629] px-3.5 text-[13px] font-semibold text-[#f5f5f7] transition-colors hover:bg-[#303034]"
+                >
+                  <Minimize2 className="size-4 text-[#98989f]" />
+                  <span>Done</span>
+                </button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCopy}
+                    className={`inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-xl px-4 text-[13px] font-semibold transition-colors ${
+                      copied ? "bg-[#30d158] text-[#0b1f10]" : "bg-[#0a84ff] text-white hover:bg-[#2994ff]"
+                    }`}
+                  >
+                    {copied ? <Check className="size-4 stroke-[2.5]" /> : <Copy className="size-4" />}
+                    <span>{copied ? "Copied" : "Copy prompt"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCopyAll}
+                    className={`inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3.5 text-[13px] font-semibold transition-colors ${
+                      copiedAll
+                        ? "border-[#30d158] bg-[#30d158] text-[#0b1f10]"
+                        : "border-[#0a84ff]/40 bg-[#0a84ff]/15 text-[#66b2ff] hover:bg-[#0a84ff]/25"
+                    }`}
+                  >
+                    {copiedAll ? <Check className="size-4 stroke-[2.5]" /> : <Copy className="size-4" />}
+                    <span>{copiedAll ? "Copied all" : "Copy All"}</span>
+                  </button>
+                </div>
+              </header>
+              <textarea
+                ref={fullscreenTextareaRef}
+                autoFocus
+                value={prompt}
+                aria-label="Prompt"
+                placeholder="Write or paste your prompt…"
+                onChange={(event) => {
+                  setPrompt(event.target.value);
+                  updateCardPrompt(id, event.target.value);
+                }}
+                className="min-h-0 flex-1 w-full resize-none bg-transparent p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] font-sans text-[16px] leading-[1.7] text-[#f5f5f7] placeholder:text-[#6e6e73] outline-none sm:p-6 lg:p-8"
+              />
+            </div>,
+            document.body,
+          )
+        : null}
+
+      {/* Fullscreen Hooked Prompts Editor */}
+      {hookedExpanded && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Hooked Prompts"
+              className="fixed inset-0 z-50 flex flex-col bg-[#161618] text-[#f5f5f7]"
+            >
+              <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#1c1c1e]/95 px-3.5 backdrop-blur-md sm:px-6">
+                <button
+                  type="button"
+                  onClick={() => setHookedExpanded(false)}
+                  className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/[0.11] bg-[#262629] px-3.5 text-[13px] font-semibold text-[#f5f5f7] transition-colors hover:bg-[#303034]"
+                >
+                  <Minimize2 className="size-4 text-[#98989f]" />
+                  <span>Done</span>
+                </button>
+                <span className="truncate text-[14px] font-medium text-[#e5e5ea]">Hooked Prompts</span>
+                <button
+                  type="button"
+                  onClick={handleCopyHooked}
+                  className={`inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3.5 text-[13px] font-semibold transition-colors ${
+                    hookedCopied
+                      ? "border-[#30d158] bg-[#30d158] text-[#0b1f10]"
+                      : "border-white/[0.11] bg-[#262629] text-[#f5f5f7] hover:bg-[#303034]"
+                  }`}
+                >
+                  {hookedCopied ? <Check className="size-4 stroke-[2.5]" /> : <Copy className="size-4" />}
+                  <span>{hookedCopied ? "Copied" : "Copy"}</span>
+                </button>
+              </header>
+              <textarea
+                ref={hookedTextareaRef}
+                autoFocus
+                value={hookedPrompts}
+                aria-label="Hooked Prompts"
+                placeholder="Write or paste hooked prompts…"
+                onChange={(event) => {
+                  setHookedPrompts(event.target.value);
+                  updateCardHookedPrompts(id, event.target.value);
+                }}
+                className="min-h-0 flex-1 w-full resize-none bg-transparent p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] font-sans text-[16px] leading-[1.7] text-[#f5f5f7] placeholder:text-[#6e6e73] outline-none sm:p-6 lg:p-8"
+              />
+            </div>,
+            document.body,
+          )
+        : null}
+
+      {/* Fullscreen Image Lightbox */}
+      {lightboxOpen && url && !isVideo && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Image preview"
+              onClick={() => setLightboxOpen(false)}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/92 p-4 backdrop-blur-sm"
+            >
+              <button
+                type="button"
+                aria-label="Close preview"
+                onClick={() => setLightboxOpen(false)}
+                className="absolute top-4 right-4 grid size-11 place-items-center rounded-full border border-white/15 bg-black/60 text-white hover:bg-white/15"
+              >
+                <X className="size-5" />
+              </button>
+              <img
+                src={url}
+                alt=""
+                onClick={(event) => event.stopPropagation()}
+                className="max-h-[90dvh] max-w-[94vw] rounded-xl object-contain"
+              />
+            </div>,
+            document.body,
+          )
+        : null}
+
+      {/* Centered Delete Confirmation */}
+      {confirmDelete ? (
+        <Confirm
+          title="Delete this card?"
+          body="This card and its image will be removed from the library."
+          confirmLabel="Delete card"
+          onCancel={() => setConfirmDelete(false)}
+          onConfirm={() => {
+            setConfirmDelete(false);
+            void deleteCards([id]).catch((reason: unknown) =>
+              toast(reason instanceof Error ? reason.message : "Could not delete the card.", true),
+            );
           }}
-          className="min-h-80 flex-1 rounded-2xl bg-surface p-4 text-sm leading-relaxed ring-1 ring-line outline-none"
         />
-        <p className="mt-2 text-xs text-muted">Edits save as you type.</p>
-      </div>
-    </main>
+      ) : null}
+    </div>
   );
 }
 
@@ -556,13 +1325,14 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
-  return (
-    <div className="fixed inset-0 z-40 grid place-items-end bg-ink/70 p-3 sm:place-items-center" onClick={onClose}>
+  if (typeof document === "undefined") return null;
+  return createPortal(
+    <div className="fixed inset-0 z-40 grid place-items-center bg-ink/70 p-4" onClick={onClose}>
       <section
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="max-h-[90vh] w-full max-w-lg overflow-auto rounded-3xl bg-surface p-5 text-fg ring-1 ring-line"
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-auto rounded-3xl bg-surface p-5 text-fg ring-1 ring-line"
         onClick={(event) => event.stopPropagation()}
       >
         <header className="mb-3 flex items-center justify-between">
@@ -573,7 +1343,8 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
         </header>
         {children}
       </section>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
