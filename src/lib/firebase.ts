@@ -1,8 +1,11 @@
 import { initializeApp } from "firebase/app";
 import {
   GoogleAuthProvider,
+  browserLocalPersistence,
   browserPopupRedirectResolver,
   getAuth,
+  indexedDBLocalPersistence,
+  setPersistence,
   signInWithPopup,
   signOut,
   type User,
@@ -129,10 +132,33 @@ export function friendlyAuthError(reason: unknown): string {
   }
 }
 
+async function ensureAuthPersistence(): Promise<void> {
+  if (typeof window === "undefined") return;
+  try {
+    await setPersistence(auth, indexedDBLocalPersistence);
+  } catch {
+    try {
+      await setPersistence(auth, browserLocalPersistence);
+    } catch {
+      // Keep default SDK persistence if storage APIs are restricted
+    }
+  }
+}
+
+export async function ensureAuthTokenReady(): Promise<void> {
+  if (!auth.currentUser) return;
+  try {
+    await auth.currentUser.getIdToken(false);
+  } catch {
+    // Let Firestore surface auth errors if token cannot be acquired
+  }
+}
+
 export async function signInWithGoogle(): Promise<User> {
   if (typeof window === "undefined") {
     throw new Error("Google sign-in is only available in the browser.");
   }
+  await ensureAuthPersistence();
   const result = await signInWithPopup(auth, googleProvider, browserPopupRedirectResolver);
   return result.user;
 }

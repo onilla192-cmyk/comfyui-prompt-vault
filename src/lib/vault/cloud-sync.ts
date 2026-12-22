@@ -4,7 +4,9 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
+  getDocsFromServer,
   limit,
   query,
   serverTimestamp,
@@ -12,7 +14,7 @@ import {
   updateDoc,
   where,
 } from "firebase/firestore";
-import { OperationType, db, handleFirestoreError, safeAvatarUrl } from "../firebase";
+import { OperationType, db, ensureAuthTokenReady, handleFirestoreError, safeAvatarUrl } from "../firebase";
 import { decodeDataUrl, getBlob, isVideoMime, putBlob } from "./db";
 import type { Dataset, Folder, MediaRef, Preset, PresetTag, Thumbnail, VaultItem } from "./types";
 
@@ -44,6 +46,7 @@ export type ArchivedIds = {
 
 export type LoadedCloudState = {
   hasSyncedData: boolean;
+  recoveredFromCollections?: boolean;
   lastSyncedAt: number | null;
   datasets: Dataset[];
   presets: Preset[];
@@ -57,9 +60,45 @@ export type SyncProgress = {
   label: string;
 };
 
+export type CloudSyncCache = {
+  ready: boolean;
+  uid: string | null;
+  datasets: Map<string, string>;
+  cards: Map<string, string>;
+  presets: Map<string, string>;
+  folders: Map<string, string>;
+  existingDatasets: Set<string>;
+  existingCards: Set<string>;
+  existingPresets: Set<string>;
+  existingFolders: Set<string>;
+  existingMedia: Set<string>;
+  mediaByRefKey: Map<string, string>;
+  presetMediaById: Map<string, { mediaId?: string; posterMediaId?: string }>;
+};
+
+export function createCloudSyncCache(uid: string | null = null): CloudSyncCache {
+  return {
+    ready: false,
+    uid,
+    datasets: new Map(),
+    cards: new Map(),
+    presets: new Map(),
+    folders: new Map(),
+    existingDatasets: new Set(),
+    existingCards: new Set(),
+    existingPresets: new Set(),
+    existingFolders: new Set(),
+    existingMedia: new Set(),
+    mediaByRefKey: new Map(),
+    presetMediaById: new Map(),
+  };
+}
+
 export type SyncOptions = {
   signal?: AbortSignal;
   onProgress?: (progress: SyncProgress) => void;
+  cache?: CloudSyncCache;
+  lastSyncedAt?: number | null;
 };
 
 export class SyncCancelledError extends Error {
@@ -172,14 +211,109 @@ function sanitizeTags(tags: PresetTag[] | undefined): PresetTag[] {
   }));
 }
 
+function quickStringSig(value: string): string {
+  const len = value.length;
+  if (len <= 160) return `${len}:${value}`;
+  let hash = 2166136261 ^ len;
+  const step = Math.max(1, Math.floor(len / 32));
+  for (let i = 0; i < len; i += step) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${len}:${(hash >>> 0).toString(36)}:${value.slice(0, 32)}:${value.slice(-24)}`;
+}
+
+function datasetFingerprint(page: Dataset): string {
+  return JSON.stringify([
+    clampString(page.name, 200) || "Dataset",
+    clampString(page.importedAt, 64) || "",
+  ]);
+}
+
+function cardFingerprint(datasetId: string, item: VaultItem): string {
+  return JSON.stringify([
+    datasetId,
+    clampString(item.name, 300) || "Untitled card",
+    clampString(item.prompt, MAX_STRING_PROMPT),
+    clampString(item.hookedPrompts ?? "", MAX_STRING_PROMPT),
+    !!item.favorited,
+    !!item.fromPreset,
+    item.images.slice(0, MAX_MEDIA_REFS).map((media) => [
+      clampString(media.id, 128),
+      clampString(media.cacheKey, 200),
+      clampString(media.posterKey ?? "", 200),
+      clampString(media.filename, 260) || "image",
+      clampString(media.mimeType, 100) || "image/png",
+    ]),
+  ]);
+}
+
+function folderFingerprint(folder: Folder): string {
+  return JSON.stringify([
+    clampString(folder.name, 200) || "Folder",
+    typeof folder.createdAt === "number" ? folder.createdAt : 0,
+    folder.parentId ? toSafeDocId(folder.parentId, "folder") : "",
+  ]);
+}
+
+function presetFingerprint(preset: Preset): string {
+  const thumb = preset.thumbnail;
+  return JSON.stringify([
+    clampString(preset.title, 300) || "Untitled preset",
+    clampString(preset.prompt, MAX_STRING_PROMPT),
+    typeof preset.createdAt === "number" ? preset.createdAt : 0,
+    preset.folderId ? toSafeDocId(preset.folderId, "folder") : "",
+    !!preset.starred,
+    sanitizeTags(preset.tags).map((tag) => [tag.id, tag.name, tag.info]),
+    thumb
+      ? [
+          clampString(thumb.type, 100) || "image/webp",
+          typeof thumb.size === "number" ? thumb.size : 0,
+          typeof thumb.width === "number" ? thumb.width : 0,
+          typeof thumb.height === "number" ? thumb.height : 0,
+          quickStringSig(thumb.dataUrl || ""),
+          thumb.posterDataUrl ? quickStringSig(thumb.posterDataUrl) : "",
+        ]
+      : null,
+  ]);
+}
+
+function isOfflineLikeError(error: unknown): boolean {
+  const raw = error instanceof Error ? `${error.name} ${error.message}` : String(error);
+  const lower = raw.toLowerCase();
+  return (
+    lower.includes("offline") ||
+    lower.includes("unavailable") ||
+    lower.includes("failed to get document because the client is offline") ||
+    lower.includes("network")
+  );
+}
+
+async function getDocServerFirst(path: string, ref: ReturnType<typeof doc>) {
+  try {
+    return await getDocFromServer(ref);
+  } catch (error) {
+    if (isOfflineLikeError(error)) {
+      return await getDoc(ref);
+    }
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
 async function listUserCollectionDocs(
   uid: string,
   subcollection: "datasets" | "cards" | "presets" | "folders" | "media",
+  preferServer = false,
 ): Promise<Map<string, Record<string, unknown>>> {
   const path = `users/${uid}/${subcollection}`;
+  const q = query(collection(db, "users", uid, subcollection), where("ownerId", "==", uid), limit(QUERY_LIMIT));
   try {
-    const q = query(collection(db, "users", uid, subcollection), where("ownerId", "==", uid), limit(QUERY_LIMIT));
-    const snap = await getDocs(q);
+    const snap = preferServer
+      ? await getDocsFromServer(q).catch(async (error) => {
+          if (isOfflineLikeError(error)) return await getDocs(q);
+          throw error;
+        })
+      : await getDocs(q);
     const map = new Map<string, Record<string, unknown>>();
     for (const d of snap.docs) {
       map.set(d.id, d.data() as Record<string, unknown>);
@@ -187,6 +321,39 @@ async function listUserCollectionDocs(
     return map;
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function upsertAccountProfile(user: CloudUser, hasSyncedData: boolean): Promise<void> {
+  const uid = toSafeDocId(user.uid, "user");
+  const profilePath = `users/${uid}/profile/account`;
+  const profileRef = doc(db, "users", uid, "profile", "account");
+  let profileExists = false;
+  try {
+    profileExists = (await getDoc(profileRef)).exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, profilePath);
+  }
+  const profilePayload = {
+    email: clampString(user.email, 320),
+    displayName: clampString(user.displayName, 200),
+    photoURL: safeAvatarUrl(user.photoURL).slice(0, 1024),
+    hasSyncedData,
+    updatedAt: serverTimestamp(),
+    lastSyncedAt: serverTimestamp(),
+  };
+  try {
+    if (profileExists) {
+      await updateDoc(profileRef, profilePayload);
+    } else {
+      await setDoc(profileRef, {
+        uid,
+        ...profilePayload,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, profileExists ? OperationType.UPDATE : OperationType.CREATE, profilePath);
   }
 }
 
@@ -206,16 +373,64 @@ export async function loadUserCloudState(
   const profilePath = `users/${safeUid}/profile/account`;
   onProgress?.({ phase: "loading", completed: 0, total: 1, label: "Checking cloud account…" });
 
+  await ensureAuthTokenReady();
+  throwIfAborted(signal);
+
   let profileData: Record<string, unknown> | null = null;
   try {
-    const snap = await getDoc(doc(db, "users", safeUid, "profile", "account"));
+    const snap = await getDocServerFirst(profilePath, doc(db, "users", safeUid, "profile", "account"));
     profileData = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
   } catch (error) {
+    if (error instanceof Error && error.message.startsWith("{")) throw error;
     handleFirestoreError(error, OperationType.GET, profilePath);
   }
   throwIfAborted(signal);
 
-  if (!profileData || !profileData.hasSyncedData) {
+  const cache = options?.cache && options.cache.uid === safeUid ? options.cache : null;
+  if (cache) {
+    cache.ready = false;
+    cache.datasets.clear();
+    cache.cards.clear();
+    cache.presets.clear();
+    cache.folders.clear();
+    cache.existingDatasets.clear();
+    cache.existingCards.clear();
+    cache.existingPresets.clear();
+    cache.existingFolders.clear();
+    cache.existingMedia.clear();
+    cache.mediaByRefKey.clear();
+    cache.presetMediaById.clear();
+  }
+
+  // Always check synced collections from the server so an interrupted/partial sync
+  // (where profile/account wasn't finalized yet) still restores cleanly on refresh.
+  onProgress?.({ phase: "loading", completed: 0, total: 1, label: "Reading synced collections…" });
+  const [datasetMap, cardMap, presetMap, folderMap, mediaMap] = await Promise.all([
+    listUserCollectionDocs(safeUid, "datasets", true),
+    listUserCollectionDocs(safeUid, "cards", true),
+    listUserCollectionDocs(safeUid, "presets", true),
+    listUserCollectionDocs(safeUid, "folders", true),
+    listUserCollectionDocs(safeUid, "media", true),
+  ]);
+  throwIfAborted(signal);
+
+  if (cache) {
+    for (const id of datasetMap.keys()) cache.existingDatasets.add(id);
+    for (const id of cardMap.keys()) cache.existingCards.add(id);
+    for (const id of presetMap.keys()) cache.existingPresets.add(id);
+    for (const id of folderMap.keys()) cache.existingFolders.add(id);
+    for (const id of mediaMap.keys()) cache.existingMedia.add(id);
+  }
+
+  const hasLiveDocs =
+    Array.from(cardMap.values()).some((d) => d.deleted !== true) ||
+    Array.from(presetMap.values()).some((d) => d.deleted !== true) ||
+    Array.from(folderMap.values()).some((d) => d.deleted !== true) ||
+    Array.from(datasetMap.values()).some((d) => d.deleted !== true);
+
+  const profileFlag = !!profileData?.hasSyncedData;
+  if (!profileFlag && !hasLiveDocs) {
+    if (cache) cache.ready = true;
     return {
       hasSyncedData: false,
       lastSyncedAt: null,
@@ -224,16 +439,6 @@ export async function loadUserCloudState(
       folders: [],
     };
   }
-
-  onProgress?.({ phase: "loading", completed: 0, total: 1, label: "Reading synced collections…" });
-  const [datasetMap, cardMap, presetMap, folderMap, mediaMap] = await Promise.all([
-    listUserCollectionDocs(safeUid, "datasets"),
-    listUserCollectionDocs(safeUid, "cards"),
-    listUserCollectionDocs(safeUid, "presets"),
-    listUserCollectionDocs(safeUid, "folders"),
-    listUserCollectionDocs(safeUid, "media"),
-  ]);
-  throwIfAborted(signal);
 
   const totalSteps = Math.max(1, mediaMap.size + cardMap.size + presetMap.size + folderMap.size);
   let completed = 0;
@@ -305,19 +510,22 @@ export async function loadUserCloudState(
       const origCacheKey = clampString(ref.cacheKey, 200);
       const origPosterKey = typeof ref.posterKey === "string" ? clampString(ref.posterKey, 200) : "";
 
-      let resolvedCacheKey = origCacheKey;
-      if (mediaId && localMediaKeyMap.has(mediaId)) {
-        // Prefer local video blob if present; otherwise use account-scoped cached media
-        const origBlob = origCacheKey ? await getBlob(origCacheKey).catch(() => null) : null;
-        resolvedCacheKey = origBlob ? origCacheKey : localMediaKeyMap.get(mediaId)!;
-      }
+      const resolvedCacheKey = (() => {
+        if (mediaId && localMediaKeyMap.has(mediaId)) return localMediaKeyMap.get(mediaId)!;
+        return origCacheKey || `missing-${cardId}`;
+      })();
 
       const resolvedPosterKey =
         posterMediaId && localMediaKeyMap.has(posterMediaId) ? localMediaKeyMap.get(posterMediaId)! : origPosterKey;
 
+      if (cache) {
+        if (mediaId && resolvedCacheKey) cache.mediaByRefKey.set(`${cardId}:${resolvedCacheKey}`, mediaId);
+        if (posterMediaId && resolvedPosterKey) cache.mediaByRefKey.set(`${cardId}:${resolvedPosterKey}`, posterMediaId);
+      }
+
       images.push({
         id: clampString(ref.id, 128) || toSafeDocId(`ref-${cardId}`, "ref"),
-        cacheKey: resolvedCacheKey || `missing-${cardId}`,
+        cacheKey: resolvedCacheKey,
         filename: clampString(ref.filename, 260) || "image",
         mimeType,
         ...(resolvedPosterKey ? { posterKey: resolvedPosterKey } : {}),
@@ -336,10 +544,18 @@ export async function loadUserCloudState(
       images,
     };
     page.items.push(item);
+    if (cache) {
+      cache.cards.set(cardId, cardFingerprint(datasetId, item));
+    }
     report("Loading cards…");
   }
 
   const datasets = Array.from(datasetsById.values()).filter((page) => page.items.length > 0);
+  if (cache) {
+    for (const page of datasets) {
+      cache.datasets.set(toSafeDocId(page.id, "dataset"), datasetFingerprint(page));
+    }
+  }
 
   const presets: Preset[] = [];
   for (const [presetId, raw] of presetMap.entries()) {
@@ -355,6 +571,12 @@ export async function loadUserCloudState(
     if (meta) {
       const mediaId = typeof meta.mediaId === "string" ? meta.mediaId : "";
       const posterMediaId = typeof meta.posterMediaId === "string" ? meta.posterMediaId : "";
+      if (cache && (mediaId || posterMediaId)) {
+        cache.presetMediaById.set(presetId, {
+          ...(mediaId ? { mediaId } : {}),
+          ...(posterMediaId ? { posterMediaId } : {}),
+        });
+      }
       const mediaDoc = mediaId ? mediaMap.get(mediaId) : undefined;
       const posterDoc = posterMediaId ? mediaMap.get(posterMediaId) : undefined;
       const dataUrl = mediaDoc && typeof mediaDoc.dataUrl === "string" ? mediaDoc.dataUrl : "";
@@ -374,7 +596,7 @@ export async function loadUserCloudState(
         };
       }
     }
-    presets.push({
+    const loadedPreset: Preset = {
       id: presetId,
       title: clampString(raw.title, 300) || "Untitled preset",
       prompt: clampString(raw.prompt, MAX_STRING_PROMPT),
@@ -383,7 +605,11 @@ export async function loadUserCloudState(
       ...(raw.starred === true ? { starred: true } : {}),
       tags: sanitizeTags(Array.isArray(raw.tags) ? (raw.tags as PresetTag[]) : []),
       ...(thumbnail ? { thumbnail } : {}),
-    });
+    };
+    presets.push(loadedPreset);
+    if (cache) {
+      cache.presets.set(presetId, presetFingerprint(loadedPreset));
+    }
     report("Loading presets…");
   }
 
@@ -394,18 +620,25 @@ export async function loadUserCloudState(
       report("Loading folders…");
       continue;
     }
-    folders.push({
+    const loadedFolder: Folder = {
       id: folderId,
       name: clampString(raw.name, 200) || "Folder",
       createdAt: typeof raw.createdAtMs === "number" ? raw.createdAtMs : Date.now(),
       ...(typeof raw.parentId === "string" && raw.parentId ? { parentId: raw.parentId } : {}),
-    });
+    };
+    folders.push(loadedFolder);
+    if (cache) {
+      cache.folders.set(folderId, folderFingerprint(loadedFolder));
+    }
     report("Loading folders…");
   }
 
+  if (cache) cache.ready = true;
+
   return {
     hasSyncedData: true,
-    lastSyncedAt: toTimestampMillis(profileData.lastSyncedAt),
+    recoveredFromCollections: !profileFlag && hasLiveDocs,
+    lastSyncedAt: profileData ? toTimestampMillis(profileData.lastSyncedAt) : null,
     datasets,
     presets,
     folders,
@@ -424,7 +657,7 @@ async function upsertMediaDoc(
     size?: number;
     isPoster?: boolean;
   },
-  existingMedia: Map<string, Record<string, unknown>>,
+  existingMedia: Set<string>,
 ): Promise<boolean> {
   if (!payload.dataUrl || payload.dataUrl.length > MAX_MEDIA_DATA_URL) return false;
   if (existingMedia.has(mediaId)) return true; // Skip redundant upload for quota efficiency
@@ -445,7 +678,7 @@ async function upsertMediaDoc(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    existingMedia.set(mediaId, { id: mediaId });
+    existingMedia.add(mediaId);
     return true;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -453,7 +686,7 @@ async function upsertMediaDoc(
 }
 
 /**
- * Syncs all current in-memory app data strictly into `users/{uid}/...` in Firestore.
+ * Incrementally syncs only new, changed, or newly archived records into `users/{uid}/...` in Firestore.
  * Uses only create/update with soft `deleted: true` flags — NEVER deletes browser or cloud records.
  */
 export async function syncAllToCloud(
@@ -461,43 +694,126 @@ export async function syncAllToCloud(
   snapshot: CloudSnapshot,
   archived: ArchivedIds,
   options?: SyncOptions,
-): Promise<{ syncedAt: number }> {
+): Promise<{ syncedAt: number; changedCount: number }> {
   const signal = options?.signal;
   const onProgress = options?.onProgress;
   throwIfAborted(signal);
 
   const uid = toSafeDocId(user.uid, "user");
-  const totalCards = snapshot.datasets.reduce((sum, page) => sum + page.items.length, 0);
-  const totalArchived =
-    archived.datasets.size + archived.cards.size + archived.folders.size + archived.presets.size;
-  const totalSteps = Math.max(
-    1,
-    snapshot.datasets.length + totalCards + snapshot.folders.length + snapshot.presets.length + totalArchived + 1,
-  );
+  const cache = options?.cache && options.cache.uid === uid ? options.cache : createCloudSyncCache(uid);
+
+  // Hydrate existing doc IDs once per session if cache isn't ready yet
+  if (!cache.ready) {
+    onProgress?.({ phase: "syncing", completed: 0, total: 1, label: "Checking synced library…" });
+    const [existingDatasets, existingCards, existingPresets, existingFolders, existingMedia] = await Promise.all([
+      listUserCollectionDocs(uid, "datasets"),
+      listUserCollectionDocs(uid, "cards"),
+      listUserCollectionDocs(uid, "presets"),
+      listUserCollectionDocs(uid, "folders"),
+      listUserCollectionDocs(uid, "media"),
+    ]);
+    throwIfAborted(signal);
+    for (const id of existingDatasets.keys()) cache.existingDatasets.add(id);
+    for (const id of existingCards.keys()) cache.existingCards.add(id);
+    for (const id of existingPresets.keys()) cache.existingPresets.add(id);
+    for (const id of existingFolders.keys()) cache.existingFolders.add(id);
+    for (const id of existingMedia.keys()) cache.existingMedia.add(id);
+    cache.ready = true;
+  }
+
+  // Compute exact delta against cached fingerprints
+  const dirtyDatasets: Array<{ page: Dataset; datasetId: string; fp: string }> = [];
+  const dirtyCards: Array<{ datasetId: string; item: VaultItem; cardId: string; fp: string }> = [];
+  for (const page of snapshot.datasets) {
+    const datasetId = toSafeDocId(page.id, "dataset");
+    const dFp = datasetFingerprint(page);
+    if (cache.datasets.get(datasetId) !== dFp) {
+      dirtyDatasets.push({ page, datasetId, fp: dFp });
+    }
+    for (const item of page.items) {
+      const cardId = toSafeDocId(item.id, "card");
+      const cFp = cardFingerprint(datasetId, item);
+      if (cache.cards.get(cardId) !== cFp) {
+        dirtyCards.push({ datasetId, item, cardId, fp: cFp });
+      }
+    }
+  }
+
+  const dirtyFolders: Array<{ folder: Folder; folderId: string; fp: string }> = [];
+  for (const folder of snapshot.folders) {
+    const folderId = toSafeDocId(folder.id, "folder");
+    const fFp = folderFingerprint(folder);
+    if (cache.folders.get(folderId) !== fFp) {
+      dirtyFolders.push({ folder, folderId, fp: fFp });
+    }
+  }
+
+  const dirtyPresets: Array<{ preset: Preset; presetId: string; fp: string }> = [];
+  for (const preset of snapshot.presets) {
+    const presetId = toSafeDocId(preset.id, "preset");
+    const pFp = presetFingerprint(preset);
+    if (cache.presets.get(presetId) !== pFp) {
+      dirtyPresets.push({ preset, presetId, fp: pFp });
+    }
+  }
+
+  const dirtyArchivedDatasets = Array.from(archived.datasets)
+    .map((id) => toSafeDocId(id, "dataset"))
+    .filter((safeId) => cache.existingDatasets.has(safeId));
+  const dirtyArchivedCards = Array.from(archived.cards)
+    .map((id) => toSafeDocId(id, "card"))
+    .filter((safeId) => cache.existingCards.has(safeId));
+  const dirtyArchivedFolders = Array.from(archived.folders)
+    .map((id) => toSafeDocId(id, "folder"))
+    .filter((safeId) => cache.existingFolders.has(safeId));
+  const dirtyArchivedPresets = Array.from(archived.presets)
+    .map((id) => toSafeDocId(id, "preset"))
+    .filter((safeId) => cache.existingPresets.has(safeId));
+
+  const changedCount =
+    dirtyDatasets.length +
+    dirtyCards.length +
+    dirtyFolders.length +
+    dirtyPresets.length +
+    dirtyArchivedDatasets.length +
+    dirtyArchivedCards.length +
+    dirtyArchivedFolders.length +
+    dirtyArchivedPresets.length;
+
+  // Nothing changed — skip all Firestore writes completely
+  if (changedCount === 0) {
+    return {
+      syncedAt: options?.lastSyncedAt ?? Date.now(),
+      changedCount: 0,
+    };
+  }
+
+  const totalSteps = changedCount + 1;
   let completed = 0;
   const report = (label: string) => {
     completed = Math.min(totalSteps, completed + 1);
     onProgress?.({ phase: "syncing", completed, total: totalSteps, label });
   };
 
-  onProgress?.({ phase: "syncing", completed: 0, total: totalSteps, label: "Preparing sync…" });
+  onProgress?.({
+    phase: "syncing",
+    completed: 0,
+    total: totalSteps,
+    label: changedCount === 1 ? "Syncing 1 change…" : `Syncing ${changedCount} changes…`,
+  });
 
-  const [existingDatasets, existingCards, existingPresets, existingFolders, existingMedia] = await Promise.all([
-    listUserCollectionDocs(uid, "datasets"),
-    listUserCollectionDocs(uid, "cards"),
-    listUserCollectionDocs(uid, "presets"),
-    listUserCollectionDocs(uid, "folders"),
-    listUserCollectionDocs(uid, "media"),
-  ]);
-  throwIfAborted(signal);
-
-  // 1. Sync datasets
-  for (const page of snapshot.datasets) {
+  // Mark profile active early so even an interrupted/refreshed first sync restores cleanly.
+  if (cache.existingCards.size === 0 && cache.existingPresets.size === 0 && cache.existingFolders.size === 0) {
     throwIfAborted(signal);
-    const datasetId = toSafeDocId(page.id, "dataset");
+    await upsertAccountProfile(user, true);
+  }
+
+  // 1. Sync only new or changed datasets
+  for (const { page, datasetId, fp } of dirtyDatasets) {
+    throwIfAborted(signal);
     const path = `users/${uid}/datasets/${datasetId}`;
     const ref = doc(db, "users", uid, "datasets", datasetId);
-    const exists = existingDatasets.has(datasetId);
+    const exists = cache.existingDatasets.has(datasetId);
     try {
       if (exists) {
         await updateDoc(ref, {
@@ -515,156 +831,158 @@ export async function syncAllToCloud(
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        cache.existingDatasets.add(datasetId);
       }
+      cache.datasets.set(datasetId, fp);
     } catch (error) {
       handleFirestoreError(error, exists ? OperationType.UPDATE : OperationType.CREATE, path);
     }
     report("Syncing library…");
+  }
 
-    // 2. Sync cards in this dataset
-    for (const item of page.items) {
-      throwIfAborted(signal);
-      const cardId = toSafeDocId(item.id, "card");
-      const mediaRefs: Array<Record<string, unknown>> = [];
+  // 2. Sync only new or changed cards
+  for (const { datasetId, item, cardId, fp } of dirtyCards) {
+    throwIfAborted(signal);
+    const mediaRefs: Array<Record<string, unknown>> = [];
 
-      for (const media of item.images.slice(0, MAX_MEDIA_REFS)) {
-        const refId = toSafeDocId(media.id, "ref");
-        const isVideo = isVideoMime(media.mimeType);
-        let mediaId: string | undefined;
-        let posterMediaId: string | undefined;
+    for (const media of item.images.slice(0, MAX_MEDIA_REFS)) {
+      const refId = toSafeDocId(media.id, "ref");
+      const isVideo = isVideoMime(media.mimeType);
+      const refKey = `${cardId}:${media.cacheKey}`;
+      const posterRefKey = media.posterKey ? `${cardId}:${media.posterKey}` : "";
+      let mediaId = cache.mediaByRefKey.get(refKey);
+      let posterMediaId = posterRefKey ? cache.mediaByRefKey.get(posterRefKey) : undefined;
 
-        if (isVideo && media.posterKey) {
-          const posterBlob = await getBlob(media.posterKey).catch(() => null);
-          if (posterBlob) {
-            const compressed = await compressImageDataUrl(posterBlob);
-            if (compressed) {
-              const candidateId = toSafeDocId(`p-${cardId}-${media.posterKey}`, "poster");
-              const ok = await upsertMediaDoc(
-                uid,
-                candidateId,
-                {
-                  mimeType: compressed.mimeType,
-                  filename: `${media.filename || "video"}-poster.webp`,
-                  dataUrl: compressed.dataUrl,
-                  width: compressed.width,
-                  height: compressed.height,
-                  isPoster: true,
-                },
-                existingMedia,
-              );
-              if (ok) posterMediaId = candidateId;
-            }
-          }
-        } else if (!isVideo && media.cacheKey) {
-          const blob = await getBlob(media.cacheKey).catch(() => null);
-          if (blob) {
-            const compressed = await compressImageDataUrl(blob);
-            if (compressed) {
-              const candidateId = toSafeDocId(`c-${cardId}-${media.cacheKey}`, "img");
-              const ok = await upsertMediaDoc(
-                uid,
-                candidateId,
-                {
-                  mimeType: compressed.mimeType,
-                  filename: media.filename || "image",
-                  dataUrl: compressed.dataUrl,
-                  width: compressed.width,
-                  height: compressed.height,
-                  size: blob.size,
-                },
-                existingMedia,
-              );
-              if (ok) mediaId = candidateId;
+      if (isVideo && media.posterKey && !posterMediaId) {
+        const posterBlob = await getBlob(media.posterKey).catch(() => null);
+        if (posterBlob) {
+          const compressed = await compressImageDataUrl(posterBlob);
+          if (compressed) {
+            const candidateId = toSafeDocId(`p-${cardId}-${media.posterKey}`, "poster");
+            const ok = await upsertMediaDoc(
+              uid,
+              candidateId,
+              {
+                mimeType: compressed.mimeType,
+                filename: `${media.filename || "video"}-poster.webp`,
+                dataUrl: compressed.dataUrl,
+                width: compressed.width,
+                height: compressed.height,
+                isPoster: true,
+              },
+              cache.existingMedia,
+            );
+            if (ok) {
+              posterMediaId = candidateId;
+              cache.mediaByRefKey.set(posterRefKey, candidateId);
             }
           }
         }
-
-        mediaRefs.push({
-          id: refId,
-          cacheKey: clampString(media.cacheKey, 200),
-          filename: clampString(media.filename, 260) || "image",
-          mimeType: clampString(media.mimeType, 100) || "image/png",
-          ...(media.posterKey ? { posterKey: clampString(media.posterKey, 200) } : {}),
-          ...(mediaId ? { mediaId } : {}),
-          ...(posterMediaId ? { posterMediaId } : {}),
-        });
-      }
-
-      const cardPath = `users/${uid}/cards/${cardId}`;
-      const cardRef = doc(db, "users", uid, "cards", cardId);
-      const cardExists = existingCards.has(cardId);
-      const updatePayload: Record<string, unknown> = {
-        datasetId,
-        name: clampString(item.name, 300) || "Untitled card",
-        prompt: clampString(item.prompt, MAX_STRING_PROMPT),
-        hookedPrompts: clampString(item.hookedPrompts ?? "", MAX_STRING_PROMPT),
-        favorited: !!item.favorited,
-        fromPreset: !!item.fromPreset,
-        deleted: false,
-        mediaRefs,
-        updatedAt: serverTimestamp(),
-      };
-      try {
-        if (cardExists) {
-          await updateDoc(cardRef, updatePayload);
-        } else {
-          await setDoc(cardRef, {
-            ownerId: uid,
-            id: cardId,
-            ...updatePayload,
-            createdAt: serverTimestamp(),
-          });
+      } else if (!isVideo && media.cacheKey && !mediaId) {
+        const blob = await getBlob(media.cacheKey).catch(() => null);
+        if (blob) {
+          const compressed = await compressImageDataUrl(blob);
+          if (compressed) {
+            const candidateId = toSafeDocId(`c-${cardId}-${media.cacheKey}`, "img");
+            const ok = await upsertMediaDoc(
+              uid,
+              candidateId,
+              {
+                mimeType: compressed.mimeType,
+                filename: media.filename || "image",
+                dataUrl: compressed.dataUrl,
+                width: compressed.width,
+                height: compressed.height,
+                size: blob.size,
+              },
+              cache.existingMedia,
+            );
+            if (ok) {
+              mediaId = candidateId;
+              cache.mediaByRefKey.set(refKey, candidateId);
+            }
+          }
         }
-      } catch (error) {
-        handleFirestoreError(error, cardExists ? OperationType.UPDATE : OperationType.CREATE, cardPath);
       }
-      report("Syncing cards…");
+
+      mediaRefs.push({
+        id: refId,
+        cacheKey: clampString(media.cacheKey, 200),
+        filename: clampString(media.filename, 260) || "image",
+        mimeType: clampString(media.mimeType, 100) || "image/png",
+        ...(media.posterKey ? { posterKey: clampString(media.posterKey, 200) } : {}),
+        ...(mediaId ? { mediaId } : {}),
+        ...(posterMediaId ? { posterMediaId } : {}),
+      });
     }
+
+    const cardPath = `users/${uid}/cards/${cardId}`;
+    const cardRef = doc(db, "users", uid, "cards", cardId);
+    const cardExists = cache.existingCards.has(cardId);
+    const updatePayload: Record<string, unknown> = {
+      datasetId,
+      name: clampString(item.name, 300) || "Untitled card",
+      prompt: clampString(item.prompt, MAX_STRING_PROMPT),
+      hookedPrompts: clampString(item.hookedPrompts ?? "", MAX_STRING_PROMPT),
+      favorited: !!item.favorited,
+      fromPreset: !!item.fromPreset,
+      deleted: false,
+      mediaRefs,
+      updatedAt: serverTimestamp(),
+    };
+    try {
+      if (cardExists) {
+        await updateDoc(cardRef, updatePayload);
+      } else {
+        await setDoc(cardRef, {
+          ownerId: uid,
+          id: cardId,
+          ...updatePayload,
+          createdAt: serverTimestamp(),
+        });
+        cache.existingCards.add(cardId);
+      }
+      cache.cards.set(cardId, fp);
+    } catch (error) {
+      handleFirestoreError(error, cardExists ? OperationType.UPDATE : OperationType.CREATE, cardPath);
+    }
+    report("Syncing cards…");
   }
 
   // Soft-archive removed datasets/cards (never hard-delete during regular sync)
-  for (const archivedId of archived.datasets) {
+  for (const safeId of dirtyArchivedDatasets) {
     throwIfAborted(signal);
-    const safeId = toSafeDocId(archivedId, "dataset");
-    if (!existingDatasets.has(safeId)) {
-      report("Updating library…");
-      continue;
-    }
     try {
       await updateDoc(doc(db, "users", uid, "datasets", safeId), {
         deleted: true,
         updatedAt: serverTimestamp(),
       });
+      cache.datasets.delete(safeId);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `users/${uid}/datasets/${safeId}`);
     }
     report("Updating library…");
   }
-  for (const archivedId of archived.cards) {
+  for (const safeId of dirtyArchivedCards) {
     throwIfAborted(signal);
-    const safeId = toSafeDocId(archivedId, "card");
-    if (!existingCards.has(safeId)) {
-      report("Updating cards…");
-      continue;
-    }
     try {
       await updateDoc(doc(db, "users", uid, "cards", safeId), {
         deleted: true,
         updatedAt: serverTimestamp(),
       });
+      cache.cards.delete(safeId);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `users/${uid}/cards/${safeId}`);
     }
     report("Updating cards…");
   }
 
-  // 3. Sync folders
-  for (const folder of snapshot.folders) {
+  // 3. Sync only new or changed folders
+  for (const { folder, folderId, fp } of dirtyFolders) {
     throwIfAborted(signal);
-    const folderId = toSafeDocId(folder.id, "folder");
     const folderPath = `users/${uid}/folders/${folderId}`;
     const folderRef = doc(db, "users", uid, "folders", folderId);
-    const exists = existingFolders.has(folderId);
+    const exists = cache.existingFolders.has(folderId);
     const payload: Record<string, unknown> = {
       name: clampString(folder.name, 200) || "Folder",
       createdAtMs: typeof folder.createdAt === "number" ? folder.createdAt : Date.now(),
@@ -682,42 +1000,40 @@ export async function syncAllToCloud(
           ...payload,
           createdAt: serverTimestamp(),
         });
+        cache.existingFolders.add(folderId);
       }
+      cache.folders.set(folderId, fp);
     } catch (error) {
       handleFirestoreError(error, exists ? OperationType.UPDATE : OperationType.CREATE, folderPath);
     }
     report("Syncing folders…");
   }
-  for (const archivedId of archived.folders) {
+  for (const safeId of dirtyArchivedFolders) {
     throwIfAborted(signal);
-    const safeId = toSafeDocId(archivedId, "folder");
-    if (!existingFolders.has(safeId)) {
-      report("Updating folders…");
-      continue;
-    }
     try {
       await updateDoc(doc(db, "users", uid, "folders", safeId), {
         deleted: true,
         updatedAt: serverTimestamp(),
       });
+      cache.folders.delete(safeId);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `users/${uid}/folders/${safeId}`);
     }
     report("Updating folders…");
   }
 
-  // 4. Sync presets
-  for (const preset of snapshot.presets) {
+  // 4. Sync only new or changed presets
+  for (const { preset, presetId, fp } of dirtyPresets) {
     throwIfAborted(signal);
-    const presetId = toSafeDocId(preset.id, "preset");
     let thumbnailMeta: Record<string, unknown> | undefined;
 
     if (preset.thumbnail) {
       const isVideo = isVideoMime(preset.thumbnail.type);
-      let mediaId: string | undefined;
-      let posterMediaId: string | undefined;
+      const cachedMedia = cache.presetMediaById.get(presetId);
+      let mediaId = cachedMedia?.mediaId;
+      let posterMediaId = cachedMedia?.posterMediaId;
 
-      if (isVideo && preset.thumbnail.posterDataUrl) {
+      if (isVideo && preset.thumbnail.posterDataUrl && !posterMediaId) {
         const compressed = await compressImageDataUrl(preset.thumbnail.posterDataUrl);
         if (compressed) {
           const candidateId = toSafeDocId(`pp-${presetId}`, "poster");
@@ -732,11 +1048,11 @@ export async function syncAllToCloud(
               height: compressed.height,
               isPoster: true,
             },
-            existingMedia,
+            cache.existingMedia,
           );
           if (ok) posterMediaId = candidateId;
         }
-      } else if (!isVideo && preset.thumbnail.dataUrl) {
+      } else if (!isVideo && preset.thumbnail.dataUrl && !mediaId) {
         const compressed = await compressImageDataUrl(preset.thumbnail.dataUrl);
         if (compressed) {
           const candidateId = toSafeDocId(`pt-${presetId}`, "img");
@@ -751,13 +1067,17 @@ export async function syncAllToCloud(
               height: compressed.height,
               size: preset.thumbnail.size || 0,
             },
-            existingMedia,
+            cache.existingMedia,
           );
           if (ok) mediaId = candidateId;
         }
       }
 
       if (mediaId || posterMediaId) {
+        cache.presetMediaById.set(presetId, {
+          ...(mediaId ? { mediaId } : {}),
+          ...(posterMediaId ? { posterMediaId } : {}),
+        });
         thumbnailMeta = {
           width: typeof preset.thumbnail.width === "number" ? preset.thumbnail.width : 0,
           height: typeof preset.thumbnail.height === "number" ? preset.thumbnail.height : 0,
@@ -771,7 +1091,7 @@ export async function syncAllToCloud(
 
     const presetPath = `users/${uid}/presets/${presetId}`;
     const presetRef = doc(db, "users", uid, "presets", presetId);
-    const exists = existingPresets.has(presetId);
+    const exists = cache.existingPresets.has(presetId);
     const payload: Record<string, unknown> = {
       title: clampString(preset.title, 300) || "Untitled preset",
       prompt: clampString(preset.prompt, MAX_STRING_PROMPT),
@@ -793,65 +1113,35 @@ export async function syncAllToCloud(
           ...payload,
           createdAt: serverTimestamp(),
         });
+        cache.existingPresets.add(presetId);
       }
+      cache.presets.set(presetId, fp);
     } catch (error) {
       handleFirestoreError(error, exists ? OperationType.UPDATE : OperationType.CREATE, presetPath);
     }
     report("Syncing presets…");
   }
-  for (const archivedId of archived.presets) {
+  for (const safeId of dirtyArchivedPresets) {
     throwIfAborted(signal);
-    const safeId = toSafeDocId(archivedId, "preset");
-    if (!existingPresets.has(safeId)) {
-      report("Updating presets…");
-      continue;
-    }
     try {
       await updateDoc(doc(db, "users", uid, "presets", safeId), {
         deleted: true,
         updatedAt: serverTimestamp(),
       });
+      cache.presets.delete(safeId);
+      cache.presetMediaById.delete(safeId);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `users/${uid}/presets/${safeId}`);
     }
     report("Updating presets…");
   }
 
-  // 5. Update private profile doc marking synced state
+  // 5. Update private profile doc with final synced timestamp
   throwIfAborted(signal);
-  const profilePath = `users/${uid}/profile/account`;
-  const profileRef = doc(db, "users", uid, "profile", "account");
-  let profileExists = false;
-  try {
-    profileExists = (await getDoc(profileRef)).exists();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, profilePath);
-  }
-  throwIfAborted(signal);
-  const profilePayload = {
-    email: clampString(user.email, 320),
-    displayName: clampString(user.displayName, 200),
-    photoURL: safeAvatarUrl(user.photoURL).slice(0, 1024),
-    hasSyncedData: true,
-    updatedAt: serverTimestamp(),
-    lastSyncedAt: serverTimestamp(),
-  };
-  try {
-    if (profileExists) {
-      await updateDoc(profileRef, profilePayload);
-    } else {
-      await setDoc(profileRef, {
-        uid,
-        ...profilePayload,
-        createdAt: serverTimestamp(),
-      });
-    }
-  } catch (error) {
-    handleFirestoreError(error, profileExists ? OperationType.UPDATE : OperationType.CREATE, profilePath);
-  }
+  await upsertAccountProfile(user, true);
   report("Sync complete");
 
-  return { syncedAt: Date.now() };
+  return { syncedAt: Date.now(), changedCount };
 }
 
 /**

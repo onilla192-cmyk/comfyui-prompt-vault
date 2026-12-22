@@ -3,11 +3,14 @@ import { create } from "zustand";
 import { auth, friendlyAuthError, getAuthErrorCode, safeAvatarUrl, signInWithGoogle, signOutFromGoogle } from "../firebase";
 import {
   SyncCancelledError,
+  createCloudSyncCache,
   deleteUserCloudData,
   loadUserCloudState,
   syncAllToCloud,
   toSafeDocId,
+  upsertAccountProfile,
   type ArchivedIds,
+  type CloudSyncCache,
   type CloudUser,
   type SyncProgress,
 } from "./cloud-sync";
@@ -53,6 +56,8 @@ let syncInFlight = false;
 let syncQueued = false;
 let syncAbortController: AbortController | null = null;
 let cloudArchived: ArchivedIds = emptyArchived();
+let cloudCache: CloudSyncCache = createCloudSyncCache(null);
+let cloudLoadFailed = false;
 
 function abortActiveSync() {
   if (syncAbortController) {
@@ -207,14 +212,20 @@ export const useVault = create<State>((set, get) => {
       presets: new Set(cloudArchived.presets),
       folders: new Set(cloudArchived.folders),
     };
+    const safeUid = toSafeDocId(user.uid, "user");
+    if (cloudCache.uid !== safeUid) {
+      cloudCache = createCloudSyncCache(safeUid);
+    }
     set({
       syncStatus: "syncing",
       syncError: null,
-      syncProgress: { phase: "syncing", completed: 0, total: 1, label: "Preparing sync…" },
+      syncProgress: { phase: "syncing", completed: 0, total: 1, label: "Checking changes…" },
     });
     try {
-      const { syncedAt } = await syncAllToCloud(user, snapshot, archivedSnapshot, {
+      const { syncedAt, changedCount } = await syncAllToCloud(user, snapshot, archivedSnapshot, {
         signal: controller.signal,
+        cache: cloudCache,
+        lastSyncedAt: get().lastSyncedAt,
         onProgress: (progress) => {
           if (get().cloudUser?.uid === user.uid && syncAbortController === controller) {
             set({ syncProgress: progress });
@@ -234,7 +245,9 @@ export const useVault = create<State>((set, get) => {
         syncError: null,
         autoSyncEnabled: true,
       });
-      if (manual) get().toast("Synced to your Google account.");
+      if (manual) {
+        get().toast(changedCount === 0 ? "Already up to date." : "Synced to your Google account.");
+      }
     } catch (reason) {
       if (reason instanceof SyncCancelledError || controller.signal.aborted) {
         if (get().cloudUser?.uid === user.uid && syncAbortController === controller) {
@@ -273,11 +286,102 @@ export const useVault = create<State>((set, get) => {
     }, AUTO_SYNC_DELAY_MS);
   }
 
+  async function loadCloudForUser(nextUser: CloudUser) {
+    clearAutoSyncTimer();
+    abortActiveSync();
+    syncQueued = false;
+    cloudLoadFailed = false;
+    cloudArchived = emptyArchived();
+    cloudCache = createCloudSyncCache(toSafeDocId(nextUser.uid, "user"));
+    const controller = new AbortController();
+    syncAbortController = controller;
+    set({
+      cloudUser: nextUser,
+      authReady: true,
+      syncStatus: "loading",
+      syncProgress: { phase: "loading", completed: 0, total: 1, label: "Checking cloud account…" },
+      syncError: null,
+      autoSyncEnabled: false,
+      lastSyncedAt: null,
+    });
+
+    try {
+      const loaded = await loadUserCloudState(nextUser.uid, {
+        signal: controller.signal,
+        cache: cloudCache,
+        onProgress: (progress) => {
+          if (get().cloudUser?.uid === nextUser.uid && syncAbortController === controller) {
+            set({ syncProgress: progress });
+          }
+        },
+      });
+      if (get().cloudUser?.uid !== nextUser.uid || controller.signal.aborted) return;
+      cloudLoadFailed = false;
+      if (loaded.hasSyncedData) {
+        set({
+          datasets: loaded.datasets,
+          presets: loaded.presets,
+          folders: loaded.folders,
+          syncStatus: "synced",
+          syncProgress: null,
+          lastSyncedAt: loaded.lastSyncedAt ?? Date.now(),
+          syncError: null,
+          autoSyncEnabled: true,
+          screen: { name: "vault" },
+          folderId: null,
+          returnTo: null,
+          selectMode: false,
+          selected: [],
+        });
+        if (loaded.recoveredFromCollections) {
+          void upsertAccountProfile(nextUser, true).catch(() => undefined);
+        }
+      } else {
+        // Keep untouched default local data visible in memory so the user can press Sync
+        set({
+          syncStatus: "idle",
+          syncProgress: null,
+          lastSyncedAt: null,
+          syncError: null,
+          autoSyncEnabled: false,
+        });
+      }
+    } catch (reason) {
+      if (reason instanceof SyncCancelledError || controller.signal.aborted) {
+        if (get().cloudUser?.uid === nextUser.uid && syncAbortController === controller) {
+          set({
+            syncStatus: "idle",
+            syncProgress: null,
+            syncError: null,
+            autoSyncEnabled: false,
+          });
+        }
+        return;
+      }
+      if (get().cloudUser?.uid !== nextUser.uid) return;
+      cloudLoadFailed = true;
+      const message = friendlySyncError(reason);
+      set({
+        syncStatus: "error",
+        syncProgress: null,
+        syncError: message,
+        autoSyncEnabled: false,
+      });
+      get().toast(message, true);
+    } finally {
+      if (syncAbortController === controller) {
+        syncAbortController = null;
+      }
+    }
+  }
+
   async function restoreLocalDefault() {
     clearAutoSyncTimer();
     abortActiveSync();
     syncQueued = false;
+    cloudLoadFailed = false;
     cloudArchived = emptyArchived();
+    cloudCache = createCloudSyncCache(null);
     const [presets, folders] = await Promise.all([loadPresets(), loadFolders()]);
     set({
       cloudUser: null,
@@ -381,84 +485,7 @@ export const useVault = create<State>((set, get) => {
             return;
           }
 
-          clearAutoSyncTimer();
-          abortActiveSync();
-          syncQueued = false;
-          cloudArchived = emptyArchived();
-          const controller = new AbortController();
-          syncAbortController = controller;
-          set({
-            cloudUser: nextUser,
-            authReady: true,
-            syncStatus: "loading",
-            syncProgress: { phase: "loading", completed: 0, total: 1, label: "Checking cloud account…" },
-            syncError: null,
-            autoSyncEnabled: false,
-            lastSyncedAt: null,
-          });
-
-          try {
-            const loaded = await loadUserCloudState(nextUser.uid, {
-              signal: controller.signal,
-              onProgress: (progress) => {
-                if (get().cloudUser?.uid === nextUser.uid && syncAbortController === controller) {
-                  set({ syncProgress: progress });
-                }
-              },
-            });
-            if (get().cloudUser?.uid !== nextUser.uid || controller.signal.aborted) return;
-            if (loaded.hasSyncedData) {
-              set({
-                datasets: loaded.datasets,
-                presets: loaded.presets,
-                folders: loaded.folders,
-                syncStatus: "synced",
-                syncProgress: null,
-                lastSyncedAt: loaded.lastSyncedAt,
-                syncError: null,
-                autoSyncEnabled: true,
-                screen: { name: "vault" },
-                folderId: null,
-                returnTo: null,
-                selectMode: false,
-                selected: [],
-              });
-            } else {
-              // Keep untouched default local data visible in memory so the user can press Sync
-              set({
-                syncStatus: "idle",
-                syncProgress: null,
-                lastSyncedAt: null,
-                syncError: null,
-                autoSyncEnabled: false,
-              });
-            }
-          } catch (reason) {
-            if (reason instanceof SyncCancelledError || controller.signal.aborted) {
-              if (get().cloudUser?.uid === nextUser.uid && syncAbortController === controller) {
-                set({
-                  syncStatus: "idle",
-                  syncProgress: null,
-                  syncError: null,
-                  autoSyncEnabled: false,
-                });
-              }
-              return;
-            }
-            if (get().cloudUser?.uid !== nextUser.uid) return;
-            const message = friendlySyncError(reason);
-            set({
-              syncStatus: "error",
-              syncProgress: null,
-              syncError: message,
-              autoSyncEnabled: false,
-            });
-            get().toast(message, true);
-          } finally {
-            if (syncAbortController === controller) {
-              syncAbortController = null;
-            }
-          }
+          await loadCloudForUser(nextUser);
         })();
       });
       return unsubscribe;
@@ -490,7 +517,12 @@ export const useVault = create<State>((set, get) => {
       }
     },
     syncNow: async () => {
-      if (!get().cloudUser || get().syncStatus === "deleting") return;
+      const user = get().cloudUser;
+      if (!user || get().syncStatus === "deleting") return;
+      if (cloudLoadFailed) {
+        await loadCloudForUser(user);
+        return;
+      }
       await runCloudSync(true);
     },
     cancelSync: () => {
@@ -539,7 +571,10 @@ export const useVault = create<State>((set, get) => {
           },
         });
         if (get().cloudUser?.uid !== user.uid || controller.signal.aborted) return;
+        cloudLoadFailed = false;
         cloudArchived = emptyArchived();
+        cloudCache = createCloudSyncCache(toSafeDocId(user.uid, "user"));
+        cloudCache.ready = true;
         const [presets, folders] = await Promise.all([loadPresets(), loadFolders()]);
         if (get().cloudUser?.uid !== user.uid || controller.signal.aborted) return;
         set({
