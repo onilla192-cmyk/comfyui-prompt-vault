@@ -121,6 +121,14 @@ export function CloudAccountMenuSection({
         <p className="mt-1.5 px-1.5 text-[11px] leading-snug text-[#7c7c82]">
           Sync privately to your Gmail account. Local data stays untouched.
         </p>
+        {syncError ? (
+          <p
+            role="alert"
+            className="mt-2 rounded-lg border border-[#ff453a]/30 bg-[#ff453a]/10 px-2.5 py-2 text-[11px] leading-snug text-[#ff857e]"
+          >
+            {syncError}
+          </p>
+        ) : null}
       </div>
     );
   }

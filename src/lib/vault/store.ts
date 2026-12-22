@@ -1,6 +1,6 @@
 import { onAuthStateChanged } from "firebase/auth";
 import { create } from "zustand";
-import { auth, safeAvatarUrl, signInWithGoogle, signOutFromGoogle } from "../firebase";
+import { auth, friendlyAuthError, getAuthErrorCode, safeAvatarUrl, signInWithGoogle, signOutFromGoogle } from "../firebase";
 import {
   loadUserCloudState,
   syncAllToCloud,
@@ -387,17 +387,18 @@ export const useVault = create<State>((set, get) => {
       return unsubscribe;
     },
     signInGoogle: async () => {
+      set({ syncError: null });
       try {
         await signInWithGoogle();
       } catch (reason) {
-        const code =
-          reason && typeof reason === "object" && "code" in reason
-            ? String((reason as { code?: unknown }).code)
-            : "";
+        const code = getAuthErrorCode(reason);
         if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
           return;
         }
-        get().toast("Could not sign in with Google. Please try again.", true);
+        console.error("Google sign-in failed:", reason);
+        const message = friendlyAuthError(reason);
+        set({ syncError: message });
+        get().toast(message, true);
       }
     },
     signOutGoogle: async () => {
