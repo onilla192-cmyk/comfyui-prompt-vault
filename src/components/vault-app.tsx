@@ -6,6 +6,8 @@ import { Copy, Image as ImageIcon, ImagePlus } from "lucide-react";
 import { PresetDetailView } from "./preset-detail-view";
 import { PresetsWorkspace } from "./presets-workspace";
 
+const APP_VERSION = "1.0.0";
+
 export function VaultApp() {
   const boot = useVault((state) => state.boot);
   const ready = useVault((state) => state.ready);
@@ -39,6 +41,14 @@ export function VaultApp() {
           {notice.text}
         </p>
       ) : null}
+      <footer
+        aria-label="Application version"
+        className="pointer-events-none fixed inset-x-0 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-10 flex justify-center px-4"
+      >
+        <span className="rounded-full border border-line bg-bg/90 px-2.5 py-1 text-[10px] font-medium tracking-wide text-muted backdrop-blur-sm">
+          Prompt Vault v{APP_VERSION}
+        </span>
+      </footer>
     </div>
   );
 }
