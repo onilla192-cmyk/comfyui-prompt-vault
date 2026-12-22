@@ -12,6 +12,7 @@ export type VaultItem = {
   prompt: string;
   hookedPrompts?: string;
   favorited?: boolean;
+  fromPreset?: boolean;
   images: MediaRef[];
 };
 

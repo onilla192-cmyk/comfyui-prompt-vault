@@ -109,6 +109,7 @@ export function PresetDetailView({ id }: { id: string }) {
   const updatePreset = useVault((s) => s.updatePreset);
   const deletePreset = useVault((s) => s.deletePreset);
   const savePresetDraft = useVault((s) => s.savePresetDraft);
+  const convertPreset = useVault((s) => s.convertPreset);
   const toast = useVault((s) => s.toast);
 
   const [prompt, setPrompt] = useState(preset?.prompt ?? "");
@@ -356,6 +357,20 @@ export function PresetDetailView({ id }: { id: string }) {
             >
               <Star className={`size-4 ${activePreset.starred ? "fill-[#f5c542] text-[#f5c542]" : ""}`} />
               <span className="hidden sm:inline">{activePreset.starred ? "Starred" : "Star"}</span>
+            </button>
+
+            <button
+              type="button"
+              aria-label="Convert to prompt card"
+              onClick={() => {
+                void convertPreset(activePreset.id).catch((reason: unknown) =>
+                  toast(reason instanceof Error ? reason.message : "Could not convert preset.", true),
+                );
+              }}
+              className="inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.11] bg-[#262629] px-3 text-[13px] font-medium text-[#e5e5ea] transition-colors hover:border-white/[0.2] hover:bg-[#303034]"
+            >
+              <Layers className="size-4 text-[#98989f]" />
+              <span className="hidden sm:inline">Make card</span>
             </button>
 
             <button

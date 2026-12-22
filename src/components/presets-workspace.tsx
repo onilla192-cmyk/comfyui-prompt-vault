@@ -41,6 +41,7 @@ import {
   X,
 } from "lucide-react";
 import { useVault } from "@/lib/vault/store";
+import { cardDepthHandlers } from "@/lib/vault/use-card-depth";
 import type { Folder, Preset, PresetTag, Thumbnail } from "@/lib/vault/types";
 
 type SortMode = "starred" | "newest" | "oldest" | "title-asc" | "title-desc";
@@ -162,6 +163,7 @@ export function PresetsWorkspace({
   const exportPresets = useVault((s) => s.exportPresets);
   const importPresets = useVault((s) => s.importPresets);
   const savePresetDraft = useVault((s) => s.savePresetDraft);
+  const convertPreset = useVault((s) => s.convertPreset);
   const toast = useVault((s) => s.toast);
 
   const [browseAll, setBrowseAll] = useState(false);
@@ -1069,6 +1071,11 @@ export function PresetsWorkspace({
                         void updatePreset(preset.id, { starred: !preset.starred });
                       }}
                       onEdit={() => setEditorState({ mode: "edit", preset })}
+                      onConvert={() => {
+                        void convertPreset(preset.id).catch((reason: unknown) =>
+                          toast(reason instanceof Error ? reason.message : "Could not convert preset.", true),
+                        );
+                      }}
                       onDuplicate={() => handleDuplicatePreset(preset)}
                       onMove={() => setMoveDialog({ ids: [preset.id], label: `"${preset.title}"` })}
                       onDelete={() => requestDeletePreset(preset)}
@@ -1094,6 +1101,11 @@ export function PresetsWorkspace({
                         void updatePreset(preset.id, { starred: !preset.starred });
                       }}
                       onEdit={() => setEditorState({ mode: "edit", preset })}
+                      onConvert={() => {
+                        void convertPreset(preset.id).catch((reason: unknown) =>
+                          toast(reason instanceof Error ? reason.message : "Could not convert preset.", true),
+                        );
+                      }}
                       onDuplicate={() => handleDuplicatePreset(preset)}
                       onMove={() => setMoveDialog({ ids: [preset.id], label: `"${preset.title}"` })}
                       onDelete={() => requestDeletePreset(preset)}
@@ -2022,6 +2034,7 @@ function PresetGridCard({
   onCopy,
   onToggleStar,
   onEdit,
+  onConvert,
   onDuplicate,
   onMove,
   onDelete,
@@ -2035,12 +2048,15 @@ function PresetGridCard({
   onCopy: (e: MouseEvent) => void;
   onToggleStar: (e: MouseEvent) => void;
   onEdit: () => void;
+  onConvert: () => void;
   onDuplicate: () => void;
   onMove: () => void;
   onDelete: () => void;
 }) {
   const [desktopMenuOpen, setDesktopMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const depthHandlers = cardDepthHandlers({ maxTilt: 5.5, parallax: 5 });
+  const menuOpen = desktopMenuOpen || mobileMenuOpen;
   const shot =
     preset.thumbnail?.posterDataUrl ||
     (preset.thumbnail?.type?.startsWith("image/") ? preset.thumbnail.dataUrl : "");
@@ -2050,10 +2066,11 @@ function PresetGridCard({
 
   return (
     <article
-      className={`group relative flex flex-col overflow-hidden rounded-2xl border bg-[#222224] transition-all duration-150 ${
+      {...(menuOpen ? {} : depthHandlers)}
+      className={`card-depth preset-depth-card group relative flex flex-col overflow-hidden rounded-2xl border bg-[#222224] ${
         isSelected
           ? "border-[#0a84ff] ring-2 ring-[#0a84ff]/35"
-          : "border-white/[0.09] lg:hover:-translate-y-0.5 lg:hover:border-white/[0.2]"
+          : "border-white/[0.09] lg:hover:border-white/[0.2]"
       }`}
     >
       {/* Media / Prompt Preview Area */}
@@ -2075,7 +2092,7 @@ function PresetGridCard({
             alt={preset.title}
             loading="lazy"
             decoding="async"
-            className="h-full w-full object-cover transition-transform duration-300 lg:group-hover:scale-[1.02]"
+            className="card-depth-media h-full w-full scale-[1.04] object-cover"
           />
         ) : (
           <div className="flex h-full w-full flex-col justify-between bg-[#171719] p-3 sm:p-4">
@@ -2187,6 +2204,7 @@ function PresetGridCard({
                       onSelect: () => onCopy({ stopPropagation() {} } as MouseEvent),
                     },
                     { label: "Edit preset", icon: <Pencil className="size-3.5" />, onSelect: onEdit },
+                    { label: "Make card", icon: <Layers className="size-3.5" />, onSelect: onConvert },
                     { label: "Duplicate", icon: <Layers className="size-3.5" />, onSelect: onDuplicate },
                     { label: "Move to folder…", icon: <FolderInput className="size-3.5" />, onSelect: onMove },
                     { label: "Delete preset", icon: <Trash2 className="size-3.5" />, onSelect: onDelete, danger: true },
@@ -2234,6 +2252,7 @@ function PresetGridCard({
               triggerClassName="grid size-8 shrink-0 place-items-center rounded-lg text-[#8e8e93] active:bg-white/[0.08] active:text-[#f5f5f7]"
               items={[
                 { label: "Edit preset", icon: <Pencil className="size-3.5" />, onSelect: onEdit },
+                { label: "Make card", icon: <Layers className="size-3.5" />, onSelect: onConvert },
                 { label: "Duplicate", icon: <Layers className="size-3.5" />, onSelect: onDuplicate },
                 { label: "Move to folder…", icon: <FolderInput className="size-3.5" />, onSelect: onMove },
                 { label: "Delete preset", icon: <Trash2 className="size-3.5" />, onSelect: onDelete, danger: true },
@@ -2282,6 +2301,7 @@ function PresetListRow({
   onCopy,
   onToggleStar,
   onEdit,
+  onConvert,
   onDuplicate,
   onMove,
   onDelete,
@@ -2295,6 +2315,7 @@ function PresetListRow({
   onCopy: (e: MouseEvent) => void;
   onToggleStar: (e: MouseEvent) => void;
   onEdit: () => void;
+  onConvert: () => void;
   onDuplicate: () => void;
   onMove: () => void;
   onDelete: () => void;
@@ -2414,6 +2435,7 @@ function PresetListRow({
                 onSelect: () => onToggleStar({ stopPropagation() {} } as MouseEvent),
               },
               { label: "Edit preset", icon: <Pencil className="size-3.5" />, onSelect: onEdit },
+              { label: "Make card", icon: <Layers className="size-3.5" />, onSelect: onConvert },
               { label: "Duplicate", icon: <Layers className="size-3.5" />, onSelect: onDuplicate },
               { label: "Move to folder…", icon: <FolderInput className="size-3.5" />, onSelect: onMove },
               { label: "Delete preset", icon: <Trash2 className="size-3.5" />, onSelect: onDelete, danger: true },

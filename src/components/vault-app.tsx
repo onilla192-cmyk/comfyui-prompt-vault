@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "rea
 import { createPortal } from "react-dom";
 import { getBlob, isImageOrMp4, isVideoMime, videoPosterBlob } from "@/lib/vault/db";
 import { allCards, useVault } from "@/lib/vault/store";
+import { cardDepthHandlers } from "@/lib/vault/use-card-depth";
 import type { VaultItem } from "@/lib/vault/types";
 import { ArrowLeft, Check, ChevronRight, Copy, Film, Image as ImageIcon, ImagePlus, Layers, Link2, Maximize2, Minimize2, Star, Trash2, Upload, X } from "lucide-react";
 import { PresetDetailView } from "./preset-detail-view";
@@ -49,7 +50,7 @@ function Library() {
       className={`flex min-h-screen w-full flex-col ${
         mode === "presets"
           ? "px-3 pt-2.5 pb-0 lg:px-7 lg:pt-5 lg:pb-6"
-          : "app-shell px-5 pt-5 pb-28 sm:px-7"
+          : "app-shell bg-[#111113] px-5 pt-5 pb-28 sm:px-7"
       }`}
     >
       {mode === "presets" ? (
@@ -97,6 +98,8 @@ function VaultGrid({ favoritesOnly = false }: { favoritesOnly?: boolean }) {
   const setScreen = useVault((s) => s.setScreen);
   const [creating, setCreating] = useState(false);
   const cards = allCards(datasets).filter((item) => (favoritesOnly ? !!item.favorited : !item.favorited));
+  const depthHandlers = cardDepthHandlers({ maxTilt: grid ? 6 : 2.2, parallax: grid ? 5 : 2 });
+  const newCardDepth = cardDepthHandlers({ maxTilt: grid ? 5 : 2, parallax: 0 });
 
   return (
     <section className={grid ? "board is-grid mt-0!" : "mt-0"}>
@@ -104,10 +107,11 @@ function VaultGrid({ favoritesOnly = false }: { favoritesOnly?: boolean }) {
         <button
           type="button"
           onClick={() => setCreating(true)}
+          {...newCardDepth}
           className={
             grid
-              ? "flex h-full min-h-[180px] w-full flex-col items-center justify-center gap-2.5 rounded-2xl border border-line bg-surface p-5 text-center transition-colors hover:border-white/25 hover:bg-[#343438]"
-              : "mb-3 flex w-full max-w-sm items-center gap-3.5 rounded-2xl border border-line bg-surface px-4 py-3.5 text-left transition-colors hover:border-white/25 hover:bg-[#343438]"
+              ? "card-depth flex h-full min-h-[180px] w-full flex-col items-center justify-center gap-2.5 rounded-2xl border border-line bg-surface p-5 text-center transition-colors hover:border-white/25 hover:bg-[#343438]"
+              : "card-depth mb-3 flex w-full max-w-sm items-center gap-3.5 rounded-2xl border border-line bg-surface px-4 py-3.5 text-left transition-colors hover:border-white/25 hover:bg-[#343438]"
           }
         >
           <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/[0.06] text-muted">
@@ -124,7 +128,8 @@ function VaultGrid({ favoritesOnly = false }: { favoritesOnly?: boolean }) {
           key={item.id}
           type="button"
           onClick={() => (selectMode ? toggleSelected(item.id) : setScreen({ name: "card", id: item.id }))}
-          className={`row ${selected.includes(item.id) ? "bg-surface" : ""}`}
+          {...depthHandlers}
+          className={`row card-depth${item.fromPreset ? " is-from-preset" : ""}${selected.includes(item.id) ? " bg-surface" : ""}`}
         >
           <Thumb item={item} />
         </button>
@@ -158,7 +163,7 @@ function Thumb({ item }: { item: VaultItem }) {
   }, [key]);
   return (
     <>
-      <span className="thumb relative">
+      <span className="thumb card-depth-media relative">
         {url ? (
           <img src={url} alt="" loading="lazy" decoding="async" />
         ) : (

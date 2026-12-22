@@ -2,6 +2,7 @@ import { create } from "zustand";
 import {
   clearBlobs,
   createCard,
+  decodeDataUrl,
   deleteBlobs,
   downloadJson,
   ensureSeed,
@@ -74,6 +75,7 @@ type State = {
   deleteCards: (ids: string[]) => Promise<void>;
   clearLibrary: () => Promise<void>;
   convertCard: (id: string) => Promise<void>;
+  convertPreset: (id: string) => Promise<void>;
   savePresetDraft: (draft: {
     id?: string;
     title: string;
@@ -387,6 +389,58 @@ export const useVault = create<State>((set, get) => ({
       returnTo: { screen: current, folderId: get().folderId },
     });
     get().toast("Copied into Created Presets.");
+  },
+  convertPreset: async (id) => {
+    const preset = get().presets.find((entry) => entry.id === id);
+    if (!preset) throw new Error("That preset is gone.");
+    const images: VaultItem["images"] = [];
+    if (preset.thumbnail?.dataUrl) {
+      const blob = decodeDataUrl(preset.thumbnail.dataUrl);
+      const mimeType = preset.thumbnail.type || blob.type || "image/png";
+      const isVideo = isVideoMime(mimeType);
+      const cacheKey = newId("media");
+      await putBlob(cacheKey, blob);
+      let posterKey: string | undefined;
+      if (isVideo && preset.thumbnail.posterDataUrl) {
+        try {
+          const posterBlob = decodeDataUrl(preset.thumbnail.posterDataUrl);
+          posterKey = newId("poster");
+          await putBlob(posterKey, posterBlob);
+        } catch {
+          posterKey = undefined;
+        }
+      }
+      const ext = isVideo ? "mp4" : mimeType.split("/")[1]?.replace("jpeg", "jpg") || "png";
+      const baseName = preset.title.trim().replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "preset-media";
+      images.push({
+        id: newId("ref"),
+        cacheKey,
+        filename: `${baseName}.${ext}`,
+        mimeType,
+        ...(posterKey ? { posterKey } : {}),
+      });
+    }
+    const item: VaultItem = {
+      id: newId("item"),
+      name: preset.title.trim() || preset.prompt.trim().split(/\s+/).slice(0, 4).join(" ") || "Untitled card",
+      prompt: preset.prompt,
+      fromPreset: true,
+      images,
+    };
+    const datasets = [...get().datasets];
+    let handmade = datasets.find((page) => page.id === "handmade");
+    if (!handmade) {
+      handmade = { id: "handmade", name: "Handmade cards", importedAt: new Date().toISOString(), items: [] };
+      datasets.push(handmade);
+    } else {
+      const index = datasets.indexOf(handmade);
+      handmade = { ...handmade, items: [...handmade.items] };
+      datasets[index] = handmade;
+    }
+    handmade.items.push(item);
+    writeDatasets(datasets);
+    set({ datasets, screen: { name: "vault" }, selectMode: false, selected: [] });
+    get().toast("Converted to prompt card.");
   },
   savePresetDraft: async (draft) => {
     const title = draft.title.trim();

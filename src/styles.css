@@ -229,6 +229,140 @@
 .row.bg-surface {
   background: color-mix(in oklab, var(--color-accent) 16%, var(--color-surface));
 }
+.row.is-from-preset {
+  margin-bottom: 0.3rem;
+  border-radius: 0.9rem;
+  border-bottom-color: transparent;
+  background: rgba(10, 132, 255, 0.18);
+  padding: 0.75rem;
+  box-shadow: inset 0 0 0 1px rgba(10, 132, 255, 0.38);
+}
+.row.is-from-preset:hover {
+  background: rgba(10, 132, 255, 0.25);
+}
+.row.is-from-preset.bg-surface {
+  background: rgba(10, 132, 255, 0.3);
+}
+.board.is-grid .row.is-from-preset {
+  margin-bottom: 0;
+}
+
+/* Dynamic Depth Effect for Cards */
+.card-depth {
+  --rx: 0deg;
+  --ry: 0deg;
+  --gx: 50%;
+  --gy: 50%;
+  --tx: 0px;
+  --ty: 0px;
+  --depth: 0;
+  position: relative;
+  transform: perspective(900px) rotateX(var(--rx)) rotateY(var(--ry))
+    translate3d(0, calc(var(--depth) * -3px), 0)
+    scale(calc(1 + var(--depth) * 0.012));
+  transform-style: preserve-3d;
+  transition:
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease,
+    background-color 220ms ease;
+  will-change: transform;
+}
+.card-depth[data-tilting="true"] {
+  transition:
+    transform 90ms ease-out,
+    box-shadow 220ms ease-out,
+    border-color 180ms ease,
+    background-color 180ms ease;
+  z-index: 5;
+}
+.card-depth::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: calc(var(--depth) * 0.9);
+  background: radial-gradient(
+    260px circle at var(--gx) var(--gy),
+    rgba(255, 255, 255, 0.14),
+    rgba(255, 255, 255, 0.03) 42%,
+    transparent 70%
+  );
+  transition: opacity 280ms ease;
+}
+.card-depth:active {
+  transform: perspective(900px) rotateX(0deg) rotateY(0deg) translate3d(0, 0, 0) scale(0.982);
+  transition:
+    transform 110ms ease-out,
+    box-shadow 110ms ease-out;
+}
+.card-depth .card-depth-media {
+  transform: translate3d(var(--tx), var(--ty), 0);
+  transition: transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.card-depth[data-tilting="true"] .card-depth-media {
+  transition: transform 90ms ease-out;
+}
+.board.is-grid .row.card-depth {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 2px 6px rgba(0, 0, 0, 0.28);
+}
+.board.is-grid .row.card-depth[data-tilting="true"] {
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 14px 28px -8px rgba(0, 0, 0, 0.58),
+    0 4px 10px rgba(0, 0, 0, 0.35);
+}
+.board.is-grid .row.is-from-preset.card-depth {
+  box-shadow:
+    inset 0 0 0 1px rgba(10, 132, 255, 0.38),
+    0 2px 8px rgba(10, 132, 255, 0.16);
+}
+.board.is-grid .row.is-from-preset.card-depth[data-tilting="true"] {
+  box-shadow:
+    inset 0 0 0 1px rgba(10, 132, 255, 0.55),
+    0 14px 28px -8px rgba(0, 0, 0, 0.55),
+    0 6px 18px -4px rgba(10, 132, 255, 0.28);
+}
+.row.card-depth:not(.board.is-grid .row) {
+  border-radius: 0.75rem;
+}
+.row.card-depth[data-tilting="true"]:not(.board.is-grid .row) {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 10px 22px -10px rgba(0, 0, 0, 0.52);
+}
+.preset-depth-card {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 2px 6px rgba(0, 0, 0, 0.28);
+}
+.preset-depth-card[data-tilting="true"] {
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 16px 32px -10px rgba(0, 0, 0, 0.62),
+    0 6px 14px rgba(0, 0, 0, 0.36);
+}
+.preset-depth-card .card-depth-media {
+  transform: translate3d(var(--tx), var(--ty), 0) scale(calc(1 + var(--depth) * 0.05));
+}
+@media (prefers-reduced-motion: reduce) {
+  .card-depth,
+  .card-depth[data-tilting="true"],
+  .card-depth:active,
+  .card-depth .card-depth-media,
+  .card-depth[data-tilting="true"] .card-depth-media {
+    transform: none !important;
+    transition: none !important;
+  }
+  .card-depth::after {
+    display: none;
+  }
+}
 .btn-primary {
   border-color: var(--color-accent);
   background: var(--color-accent);
