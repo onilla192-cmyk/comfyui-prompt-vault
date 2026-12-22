@@ -11,6 +11,7 @@ export type VaultItem = {
   name: string;
   prompt: string;
   hookedPrompts?: string;
+  favorited?: boolean;
   images: MediaRef[];
 };
 
@@ -56,6 +57,7 @@ export type Folder = {
 
 export type Screen =
   | { name: "vault" }
+  | { name: "favorites" }
   | { name: "presets" }
   | { name: "card"; id: string }
   | { name: "preset"; id: string };

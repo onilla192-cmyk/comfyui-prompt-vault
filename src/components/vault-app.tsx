@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { getBlob, isImageOrMp4, isVideoMime, videoPosterBlob } from "@/lib/vault/db";
 import { allCards, useVault } from "@/lib/vault/store";
 import type { VaultItem } from "@/lib/vault/types";
-import { ArrowLeft, Check, ChevronRight, Copy, Film, Image as ImageIcon, ImagePlus, Layers, Link2, Maximize2, Minimize2, Trash2, Upload, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, Copy, Film, Image as ImageIcon, ImagePlus, Layers, Link2, Maximize2, Minimize2, Star, Trash2, Upload, X } from "lucide-react";
 import { PresetDetailView } from "./preset-detail-view";
 import { PresetsWorkspace } from "./presets-workspace";
 
@@ -20,12 +20,12 @@ export function VaultApp() {
     <div className="min-h-screen bg-bg text-fg">
       {screen.name === "card" ? <CardDetail id={screen.id} /> : null}
       {screen.name === "preset" ? <PresetDetailView id={screen.id} /> : null}
-      {screen.name === "vault" || screen.name === "presets" ? <Library /> : null}
+      {screen.name === "vault" || screen.name === "favorites" || screen.name === "presets" ? <Library /> : null}
       {notice ? (
         <p
           role="status"
           className={`fixed left-1/2 z-50 w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 rounded-2xl border border-line px-4 py-3 text-sm ${
-            screen.name === "preset" || screen.name === "presets" || screen.name === "card"
+            screen.name === "preset" || screen.name === "presets" || screen.name === "card" || screen.name === "favorites"
               ? "bottom-20 lg:bottom-5"
               : "bottom-5"
           } ${notice.error ? "bg-danger text-paper" : "bg-paper text-ink"}`}
@@ -42,7 +42,7 @@ function Library() {
   const setScreen = useVault((s) => s.setScreen);
   const folderId = useVault((s) => s.folderId);
   const setFolderId = useVault((s) => s.setFolderId);
-  const mode = screen.name === "presets" ? "presets" : "vault";
+  const mode = screen.name === "presets" ? "presets" : screen.name === "favorites" ? "favorites" : "vault";
 
   return (
     <div
@@ -64,8 +64,12 @@ function Library() {
           </div>
         </header>
       ) : null}
-      {mode === "vault" ? <VaultGrid /> : <PresetsWorkspace folderId={folderId} setFolderId={setFolderId} />}
-      {mode === "vault" ? <VaultDock /> : null}
+      {mode === "presets" ? (
+        <PresetsWorkspace folderId={folderId} setFolderId={setFolderId} />
+      ) : (
+        <VaultGrid favoritesOnly={mode === "favorites"} />
+      )}
+      {mode === "presets" ? null : <VaultDock favoritesActive={mode === "favorites"} />}
     </div>
   );
 }
@@ -84,7 +88,7 @@ function Tab({ active, onClick, children }: { active: boolean; onClick: () => vo
   );
 }
 
-function VaultGrid() {
+function VaultGrid({ favoritesOnly = false }: { favoritesOnly?: boolean }) {
   const datasets = useVault((s) => s.datasets);
   const grid = useVault((s) => !!s.layouts.library);
   const selectMode = useVault((s) => s.selectMode);
@@ -92,27 +96,29 @@ function VaultGrid() {
   const toggleSelected = useVault((s) => s.toggleSelected);
   const setScreen = useVault((s) => s.setScreen);
   const [creating, setCreating] = useState(false);
-  const cards = allCards(datasets);
+  const cards = allCards(datasets).filter((item) => (favoritesOnly ? !!item.favorited : !item.favorited));
 
   return (
     <section className={grid ? "board is-grid mt-0!" : "mt-0"}>
-      <button
-        type="button"
-        onClick={() => setCreating(true)}
-        className={
-          grid
-            ? "flex h-full min-h-[180px] w-full flex-col items-center justify-center gap-2.5 rounded-2xl border border-line bg-surface p-5 text-center transition-colors hover:border-white/25 hover:bg-[#343438]"
-            : "mb-3 flex w-full max-w-sm items-center gap-3.5 rounded-2xl border border-line bg-surface px-4 py-3.5 text-left transition-colors hover:border-white/25 hover:bg-[#343438]"
-        }
-      >
-        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/[0.06] text-muted">
-          <ImagePlus className="size-5" />
-        </span>
-        <span className="min-w-0">
-          <strong className="block text-sm font-semibold text-fg">New card</strong>
-          <p className="mt-0.5 text-xs text-muted">Add a prompt and an optional image.</p>
-        </span>
-      </button>
+      {favoritesOnly ? null : (
+        <button
+          type="button"
+          onClick={() => setCreating(true)}
+          className={
+            grid
+              ? "flex h-full min-h-[180px] w-full flex-col items-center justify-center gap-2.5 rounded-2xl border border-line bg-surface p-5 text-center transition-colors hover:border-white/25 hover:bg-[#343438]"
+              : "mb-3 flex w-full max-w-sm items-center gap-3.5 rounded-2xl border border-line bg-surface px-4 py-3.5 text-left transition-colors hover:border-white/25 hover:bg-[#343438]"
+          }
+        >
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/[0.06] text-muted">
+            <ImagePlus className="size-5" />
+          </span>
+          <span className="min-w-0">
+            <strong className="block text-sm font-semibold text-fg">New card</strong>
+            <p className="mt-0.5 text-xs text-muted">Add a prompt and an optional image.</p>
+          </span>
+        </button>
+      )}
       {cards.map((item) => (
         <button
           key={item.id}
@@ -123,7 +129,7 @@ function VaultGrid() {
           <Thumb item={item} />
         </button>
       ))}
-      {creating ? <CreateCard onClose={() => setCreating(false)} /> : null}
+      {creating && !favoritesOnly ? <CreateCard onClose={() => setCreating(false)} /> : null}
     </section>
   );
 }
@@ -174,7 +180,7 @@ function Thumb({ item }: { item: VaultItem }) {
   );
 }
 
-function VaultDock() {
+function VaultDock({ favoritesActive = false }: { favoritesActive?: boolean }) {
   const setScreen = useVault((s) => s.setScreen);
   const toggleSelect = useVault((s) => s.toggleSelect);
   const selectMode = useVault((s) => s.selectMode);
@@ -200,9 +206,16 @@ function VaultDock() {
               <button
                 type="button"
                 role="tab"
-                aria-selected={true}
-                onClick={closeMenu}
-                className="h-9 rounded-[10px] border border-[#0a84ff]/45 bg-[#0a84ff]/16 text-[13px] font-semibold text-white"
+                aria-selected={!favoritesActive}
+                onClick={() => {
+                  closeMenu();
+                  if (favoritesActive) setScreen({ name: "vault" });
+                }}
+                className={`h-9 rounded-[10px] border text-[13px] font-semibold transition-colors ${
+                  favoritesActive
+                    ? "border-transparent text-[#98989f] hover:bg-white/[0.06] hover:text-[#f5f5f7]"
+                    : "border-[#0a84ff]/45 bg-[#0a84ff]/16 text-white"
+                }`}
               >
                 Library
               </button>
@@ -242,9 +255,20 @@ function VaultDock() {
           </>
         }
         bar={
-          <button type="button" className={`btn${menu ? " btn-on" : ""}`} aria-expanded={menu} onClick={() => setMenu((open) => !open)}>
-            Options
-          </button>
+          <>
+            <button
+              type="button"
+              aria-pressed={favoritesActive}
+              onClick={() => setScreen({ name: favoritesActive ? "vault" : "favorites" })}
+              className={`btn${favoritesActive ? " btn-on" : ""}`}
+            >
+              <Star className={`size-3.5${favoritesActive ? " fill-current" : ""}`} />
+              <span>Favorites</span>
+            </button>
+            <button type="button" className={`btn${menu ? " btn-on" : ""}`} aria-expanded={menu} onClick={() => setMenu((open) => !open)}>
+              Options
+            </button>
+          </>
         }
       />
       {importing ? <ImportDialog onClose={() => setImporting(false)} /> : null}
@@ -679,15 +703,18 @@ function copyCardTextFallback(text: string): boolean {
 
 function CardDetail({ id }: { id: string }) {
   const datasets = useVault((s) => s.datasets);
+  const returnTo = useVault((s) => s.returnTo);
   const goBack = useVault((s) => s.goBack);
   const updateCardPrompt = useVault((s) => s.updateCardPrompt);
   const updateCardHookedPrompts = useVault((s) => s.updateCardHookedPrompts);
+  const toggleCardFavorite = useVault((s) => s.toggleCardFavorite);
   const setCardImage = useVault((s) => s.setCardImage);
   const clearCardImage = useVault((s) => s.clearCardImage);
   const deleteCards = useVault((s) => s.deleteCards);
   const convertCard = useVault((s) => s.convertCard);
   const toast = useVault((s) => s.toast);
   const item = allCards(datasets).find((entry) => entry.id === id);
+  const backLabel = returnTo?.screen.name === "favorites" ? "Favorites" : "Library";
 
   const [prompt, setPrompt] = useState(item?.prompt ?? "");
   const [hookedPrompts, setHookedPrompts] = useState(item?.hookedPrompts ?? "");
@@ -905,10 +932,25 @@ function CardDetail({ id }: { id: string }) {
             className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl px-2 text-[14px] font-medium text-[#e5e5ea] transition-colors hover:bg-white/[0.06] hover:text-white active:bg-white/[0.08] sm:px-2.5"
           >
             <ArrowLeft className="size-4 shrink-0 text-[#0a84ff]" />
-            <span>Library</span>
+            <span>{backLabel}</span>
           </button>
 
           <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              aria-label={item.favorited ? "Remove from Favorites" : "Add to Favorites"}
+              aria-pressed={!!item.favorited}
+              onClick={() => toggleCardFavorite(id)}
+              className={`inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-[13px] font-medium transition-colors ${
+                item.favorited
+                  ? "border-[#f5c542]/45 bg-[#f5c542]/15 text-[#f5c542] hover:bg-[#f5c542]/22"
+                  : "border-white/[0.11] bg-[#262629] text-[#e5e5ea] hover:border-white/[0.2] hover:bg-[#303034]"
+              }`}
+            >
+              <Star className={`size-4${item.favorited ? " fill-current" : " text-[#98989f]"}`} />
+              <span className="hidden sm:inline">{item.favorited ? "Favorited" : "Favorite"}</span>
+            </button>
+
             <button
               type="button"
               onClick={() => {

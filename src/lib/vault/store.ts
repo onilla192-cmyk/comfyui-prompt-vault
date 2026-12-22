@@ -68,6 +68,7 @@ type State = {
   addCard: (prompt: string, file: File | null) => Promise<void>;
   updateCardPrompt: (id: string, prompt: string) => void;
   updateCardHookedPrompts: (id: string, hookedPrompts: string) => void;
+  toggleCardFavorite: (id: string) => void;
   setCardImage: (id: string, file: File) => Promise<void>;
   clearCardImage: (id: string) => Promise<void>;
   deleteCards: (ids: string[]) => Promise<void>;
@@ -132,7 +133,7 @@ export const useVault = create<State>((set, get) => ({
   setScreen: (screen) => {
     const current = get().screen;
     const openingDetail = screen.name === "card" || screen.name === "preset";
-    const fromList = current.name === "vault" || current.name === "presets";
+    const fromList = current.name === "vault" || current.name === "favorites" || current.name === "presets";
     set({
       screen,
       selectMode: false,
@@ -185,7 +186,10 @@ export const useVault = create<State>((set, get) => ({
     set({
       datasets: readDatasets(),
       screen: { name: "card", id: item.id },
-      returnTo: current.name === "vault" || current.name === "presets" ? { screen: current, folderId: get().folderId } : get().returnTo,
+      returnTo:
+        current.name === "vault" || current.name === "favorites" || current.name === "presets"
+          ? { screen: current, folderId: get().folderId }
+          : get().returnTo,
     });
     get().toast("Card created.");
   },
@@ -204,6 +208,22 @@ export const useVault = create<State>((set, get) => ({
     }));
     writeDatasets(datasets);
     set({ datasets });
+  },
+  toggleCardFavorite: (id) => {
+    let nextFavorited = false;
+    const datasets = get().datasets.map((page) => ({
+      ...page,
+      items: page.items.map((item) => {
+        if (item.id !== id) return item;
+        nextFavorited = !item.favorited;
+        if (nextFavorited) return { ...item, favorited: true };
+        const { favorited: _removed, ...rest } = item;
+        return rest;
+      }),
+    }));
+    writeDatasets(datasets);
+    set({ datasets });
+    get().toast(nextFavorited ? "Moved to Favorites." : "Removed from Favorites.");
   },
   setCardImage: async (id, file) => {
     if (!isImageOrMp4(file)) throw new Error("Choose an image or an MP4 video.");
