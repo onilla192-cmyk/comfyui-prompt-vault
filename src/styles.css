@@ -445,13 +445,20 @@ body { min-width:320px; }
 .btn-danger { color:#ff6961; border-color:rgba(255,69,58,.35); }
 .field { border-radius:12px; background:#2c2c2e; color:#f5f5f7; }
 .dock {
-  padding:0 0 env(safe-area-inset-bottom) 0;
+  z-index:30;
+  padding:0;
+  background:transparent;
+  border-top:0;
+  backdrop-filter:none;
+}
+.dock-anchor { max-width:none; }
+.dock-bar {
+  gap:0;
+  padding-bottom:env(safe-area-inset-bottom);
   background:rgba(28,28,30,.88);
   border-top:1px solid rgba(255,255,255,.10);
   backdrop-filter:blur(18px);
 }
-.dock-anchor { max-width:none; }
-.dock-bar { gap:0; }
 .dock-seg {
   display:flex;
   align-items:center;
@@ -479,6 +486,14 @@ body { min-width:320px; }
 .dock-seg:disabled {
   color:#8e8e93;
   opacity:.35;
+}
+.dock-drawer {
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  border-top-left-radius: 18px;
+  border-top-right-radius: 18px;
+  background: rgba(28, 28, 30, 0.96);
+  box-shadow: 0 -18px 42px rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(20px);
 }
 .menu-panel { background:#2c2c2e; border:1px solid rgba(255,255,255,.12); border-radius:14px; }
 .menu-item.on { color:#0a84ff; }
@@ -513,6 +528,10 @@ body { min-width:320px; }
   .carousel-slide-next,
   .carousel-slide-prev {
     animation: none;
+  }
+  .dock-drawer-shell,
+  .dock-backdrop {
+    transition-duration: 0.01ms !important;
   }
   .presets-studio *, .presets-studio *::before, .presets-studio *::after {
     transition-duration: 0.01ms !important;

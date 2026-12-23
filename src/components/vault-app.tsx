@@ -520,191 +520,265 @@ function VaultDock({
   const presentedCards = visibleVaultCards(datasets, favoritesActive);
 
   return (
-    <footer className="dock">
-      <DockShell
-        open={menu}
-        onClose={closeMenu}
-        menu={
-          <>
-            <p className="menu-label">Navigate</p>
-            <div className="grid grid-cols-2 gap-1 px-1.5 pt-1 pb-1" role="tablist">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeMode === "vault"}
-                onClick={() => {
-                  closeMenu();
-                  if (activeMode !== "vault") setScreen({ name: "vault" });
-                }}
-                className={`h-9 rounded-[10px] border text-[13px] font-semibold transition-colors ${
-                  activeMode === "vault"
-                    ? "border-[#0a84ff]/45 bg-[#0a84ff]/16 text-white"
-                    : "border-transparent text-[#98989f] hover:bg-white/[0.06] hover:text-[#f5f5f7]"
-                }`}
-              >
-                Library
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={false}
-                onClick={() => {
-                  closeMenu();
-                  setScreen({ name: "presets" });
-                }}
-                className="h-9 rounded-[10px] border border-transparent text-[13px] font-semibold text-[#98989f] transition-colors hover:bg-white/[0.06] hover:text-[#f5f5f7]"
-              >
-                Presets
-              </button>
-            </div>
-            <button
-              type="button"
-              role="menuitem"
-              aria-pressed={favoritesActive}
-              onClick={() => {
-                closeMenu();
-                setScreen({ name: favoritesActive ? "vault" : "favorites" });
-              }}
-              className={`menu-item${favoritesActive ? " on" : ""}`}
-            >
-              <span className="inline-flex items-center gap-2">
-                <Star className={`size-3.5 shrink-0${favoritesActive ? " fill-current" : ""}`} />
-                <span>Favorites</span>
-              </span>
-            </button>
-            <div className="mx-1.5 my-1 h-px bg-white/[0.08]" />
-            <CloudAccountMenuSection compact onActionDone={closeMenu} />
-            {cloudUser && activeMode !== "blank" ? (
-              <div className="px-1.5 pt-1.5">
-                <button
-                  type="button"
-                  disabled={savingToLocal || presentedCards.length === 0}
-                  onClick={() => {
-                    closeMenu();
-                    void transferCardsToLocal(presentedCards.map((item) => item.id));
-                  }}
-                  className="flex min-h-[36px] w-full items-center justify-center gap-2 rounded-xl border border-white/[0.12] bg-white/[0.05] px-2.5 text-xs font-semibold text-[#e5e5ea] transition-colors hover:bg-white/[0.1] disabled:opacity-45"
-                >
-                  <Download className="size-3.5 shrink-0 text-[#409cff]" />
-                  <span>{savingToLocal ? "Saving…" : "Save to browser"}</span>
-                </button>
-              </div>
-            ) : null}
-            <div className="mx-1.5 my-1 h-px bg-white/[0.08]" />
-            <p className="menu-label">Library</p>
-            <button type="button" className="menu-item" onClick={() => { closeMenu(); setImporting(true); }}>Import</button>
-            <button type="button" className="menu-item danger" onClick={() => { closeMenu(); setConfirmClear(true); }}>Clear library</button>
-            <p className="menu-label">Choose</p>
-            <button type="button" className={`menu-item${selectMode ? " on" : ""}`} onClick={toggleSelect}>{selectMode ? "Cancel select" : "Select"}</button>
-            {selectMode ? (
-              <button
-                type="button"
-                className="menu-item danger"
-                onClick={() => {
-                  closeMenu();
-                  if (selected.length && confirm(`Delete ${selected.length} selected card${selected.length === 1 ? "" : "s"}?`)) void deleteCards(selected);
-                }}
-              >
-                Delete {selected.length || "selected"}
-              </button>
-            ) : null}
-            <p className="menu-label">View</p>
-            <button type="button" className={`menu-item${grid ? " on" : ""}`} onClick={() => toggleGrid("library")}>Grid view</button>
-            <p className="menu-label">Storage</p>
-            <button
-              type="button"
-              className="menu-item"
-              onClick={() => {
-                closeMenu();
-                setStorageViewerOpen(true);
-              }}
-            >
-              IndexedDB viewer
-            </button>
-          </>
-        }
-        bar={
-          <>
-            <button
-              type="button"
-              disabled={!canPrev}
-              onClick={onPrev}
-              aria-label="Previous page"
-              title="Previous page"
-              className="dock-seg"
-            >
-              <ChevronLeft className="size-5 shrink-0 stroke-[2]" />
-            </button>
-            <button
-              type="button"
-              aria-label="Menu"
-              aria-expanded={menu}
-              onClick={() => setMenu((open) => !open)}
-              className={`dock-seg${menu ? " is-open" : ""}`}
-            >
-              <Menu className="size-5 shrink-0 stroke-[2]" />
-            </button>
-            <button
-              type="button"
-              disabled={!canNext}
-              onClick={onNext}
-              aria-label="Next page"
-              title="Next page"
-              className="dock-seg"
-            >
-              <ChevronRight className="size-5 shrink-0 stroke-[2]" />
-            </button>
-          </>
-        }
+    <>
+      <div
+        aria-hidden={!menu}
+        onClick={closeMenu}
+        className={`dock-backdrop fixed inset-0 z-20 bg-black/50 backdrop-blur-[2px] transition-opacity duration-200 ${
+          menu ? "opacity-100" : "pointer-events-none opacity-0"
+        }`}
       />
-      {importing ? <ImportDialog onClose={() => setImporting(false)} /> : null}
-      {storageViewerOpen ? <IndexedDbViewerDialog onClose={() => setStorageViewerOpen(false)} /> : null}
-      {confirmClear ? (
-        <Confirm
-          title="Clear the whole library?"
-          body={
-            cloudUser
-              ? "Cards are cleared from your signed-in Google account view. Your default local browser data stays untouched."
-              : "Imported cards, handmade cards, and their images are removed from this browser. Created presets stay."
+      <footer className="dock">
+        <DockShell
+          open={menu}
+          onClose={closeMenu}
+          menu={
+            <div className="mx-auto w-full max-w-2xl space-y-3">
+              <div aria-hidden="true" className="mx-auto h-1 w-9 rounded-full bg-white/20" />
+
+              {/* Navigation: Library | Presets | Favorites */}
+              <div>
+                <p className="mb-1.5 px-1 text-[10.5px] font-medium uppercase tracking-[0.14em] text-[#8e8e93]">
+                  Navigate
+                </p>
+                <div className="grid grid-cols-3 gap-1.5" role="tablist">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeMode === "vault"}
+                    onClick={() => {
+                      closeMenu();
+                      if (activeMode !== "vault") setScreen({ name: "vault" });
+                    }}
+                    className={`h-10 rounded-xl border text-[13px] font-semibold transition-colors ${
+                      activeMode === "vault"
+                        ? "border-[#0a84ff]/45 bg-[#0a84ff]/16 text-white"
+                        : "border-white/[0.08] bg-[#262629] text-[#c7c7cc] hover:bg-[#303034] hover:text-white"
+                    }`}
+                  >
+                    Library
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={false}
+                    onClick={() => {
+                      closeMenu();
+                      setScreen({ name: "presets" });
+                    }}
+                    className="h-10 rounded-xl border border-white/[0.08] bg-[#262629] text-[13px] font-semibold text-[#c7c7cc] transition-colors hover:bg-[#303034] hover:text-white"
+                  >
+                    Presets
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={favoritesActive}
+                    onClick={() => {
+                      closeMenu();
+                      setScreen({ name: favoritesActive ? "vault" : "favorites" });
+                    }}
+                    className={`inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border text-[13px] font-semibold transition-colors ${
+                      favoritesActive
+                        ? "border-[#0a84ff]/45 bg-[#0a84ff]/16 text-white"
+                        : "border-white/[0.08] bg-[#262629] text-[#c7c7cc] hover:bg-[#303034] hover:text-white"
+                    }`}
+                  >
+                    <Star className={`size-3.5 shrink-0${favoritesActive ? " fill-current text-[#f5c542]" : ""}`} />
+                    <span>Favorites</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Google Account & Sync */}
+              <div className="rounded-2xl border border-white/[0.08] bg-[#242427]/85 p-2">
+                <CloudAccountMenuSection compact onActionDone={closeMenu} />
+                {cloudUser && activeMode !== "blank" ? (
+                  <div className="mt-1.5 border-t border-white/[0.06] px-1 pt-2">
+                    <button
+                      type="button"
+                      disabled={savingToLocal || presentedCards.length === 0}
+                      onClick={() => {
+                        closeMenu();
+                        void transferCardsToLocal(presentedCards.map((item) => item.id));
+                      }}
+                      className="flex min-h-[38px] w-full items-center justify-center gap-2 rounded-xl border border-white/[0.12] bg-white/[0.05] px-3 text-xs font-semibold text-[#e5e5ea] transition-colors hover:bg-white/[0.1] disabled:opacity-45"
+                    >
+                      <Download className="size-3.5 shrink-0 text-[#409cff]" />
+                      <span>{savingToLocal ? "Saving…" : "Save to browser"}</span>
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Options Grid */}
+              <div>
+                <p className="mb-1.5 px-1 text-[10.5px] font-medium uppercase tracking-[0.14em] text-[#8e8e93]">
+                  Options
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeMenu();
+                      setImporting(true);
+                    }}
+                    className="flex min-h-[40px] items-center justify-center rounded-xl border border-white/[0.08] bg-[#262629] px-3 text-[13px] font-medium text-[#f5f5f7] transition-colors hover:bg-[#303034]"
+                  >
+                    Import
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleGrid("library")}
+                    className={`flex min-h-[40px] items-center justify-center rounded-xl border px-3 text-[13px] font-medium transition-colors ${
+                      grid
+                        ? "border-[#0a84ff]/45 bg-[#0a84ff]/16 text-[#70b8ff]"
+                        : "border-white/[0.08] bg-[#262629] text-[#f5f5f7] hover:bg-[#303034]"
+                    }`}
+                  >
+                    Grid view
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleSelect}
+                    className={`flex min-h-[40px] items-center justify-center rounded-xl border px-3 text-[13px] font-medium transition-colors ${
+                      selectMode
+                        ? "border-[#0a84ff]/45 bg-[#0a84ff]/16 text-[#70b8ff]"
+                        : "border-white/[0.08] bg-[#262629] text-[#f5f5f7] hover:bg-[#303034]"
+                    }`}
+                  >
+                    {selectMode ? "Cancel select" : "Select"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeMenu();
+                      setStorageViewerOpen(true);
+                    }}
+                    className="flex min-h-[40px] items-center justify-center rounded-xl border border-white/[0.08] bg-[#262629] px-3 text-[13px] font-medium text-[#f5f5f7] transition-colors hover:bg-[#303034]"
+                  >
+                    IndexedDB viewer
+                  </button>
+                  {selectMode ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeMenu();
+                        if (selected.length && confirm(`Delete ${selected.length} selected card${selected.length === 1 ? "" : "s"}?`)) {
+                          void deleteCards(selected);
+                        }
+                      }}
+                      className="col-span-2 flex min-h-[40px] items-center justify-center rounded-xl border border-[#ff453a]/35 bg-[#ff453a]/12 px-3 text-[13px] font-medium text-[#ff857e] transition-colors hover:bg-[#ff453a]/20"
+                    >
+                      Delete {selected.length || "selected"}
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeMenu();
+                      setConfirmClear(true);
+                    }}
+                    className="col-span-2 flex min-h-[40px] items-center justify-center rounded-xl border border-[#ff453a]/25 bg-[#ff453a]/10 px-3 text-[13px] font-medium text-[#ff857e] transition-colors hover:bg-[#ff453a]/18"
+                  >
+                    Clear library
+                  </button>
+                </div>
+              </div>
+            </div>
           }
-          confirmLabel="Clear library"
-          onCancel={() => setConfirmClear(false)}
-          onConfirm={() => {
-            setConfirmClear(false);
-            void clearLibrary();
-          }}
+          bar={
+            <>
+              <button
+                type="button"
+                disabled={!canPrev}
+                onClick={() => {
+                  closeMenu();
+                  onPrev();
+                }}
+                aria-label="Previous page"
+                title="Previous page"
+                className="dock-seg"
+              >
+                <ChevronLeft className="size-5 shrink-0 stroke-[2]" />
+              </button>
+              <button
+                type="button"
+                aria-label="Menu"
+                aria-expanded={menu}
+                onClick={() => setMenu((open) => !open)}
+                className={`dock-seg${menu ? " is-open" : ""}`}
+              >
+                <Menu className="size-5 shrink-0 stroke-[2]" />
+              </button>
+              <button
+                type="button"
+                disabled={!canNext}
+                onClick={() => {
+                  closeMenu();
+                  onNext();
+                }}
+                aria-label="Next page"
+                title="Next page"
+                className="dock-seg"
+              >
+                <ChevronRight className="size-5 shrink-0 stroke-[2]" />
+              </button>
+            </>
+          }
         />
-      ) : null}
-    </footer>
+        {importing ? <ImportDialog onClose={() => setImporting(false)} /> : null}
+        {storageViewerOpen ? <IndexedDbViewerDialog onClose={() => setStorageViewerOpen(false)} /> : null}
+        {confirmClear ? (
+          <Confirm
+            title="Clear the whole library?"
+            body={
+              cloudUser
+                ? "Cards are cleared from your signed-in Google account view. Your default local browser data stays untouched."
+                : "Imported cards, handmade cards, and their images are removed from this browser. Created presets stay."
+            }
+            confirmLabel="Clear library"
+            onCancel={() => setConfirmClear(false)}
+            onConfirm={() => {
+              setConfirmClear(false);
+              void clearLibrary();
+            }}
+          />
+        ) : null}
+      </footer>
+    </>
   );
 }
 
 function DockShell({ open, onClose, menu, bar }: { open: boolean; onClose: () => void; menu: ReactNode; bar: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
-    const onPointer = (event: PointerEvent) => {
-      if (ref.current?.contains(event.target as Node)) return;
-      onClose();
-    };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
-    document.addEventListener("pointerdown", onPointer);
     document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
+    return () => document.removeEventListener("keydown", onKey);
   }, [open, onClose]);
   return (
-    <div className="dock-anchor" ref={ref}>
-      {open ? (
-        <div className="menu-panel" role="menu">
-          {menu}
+    <div className="dock-anchor w-full">
+      <div
+        aria-hidden={!open}
+        className={`dock-drawer-shell grid transition-[grid-template-rows,opacity,visibility] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          open
+            ? "visible grid-rows-[1fr] opacity-100"
+            : "invisible pointer-events-none grid-rows-[0fr] opacity-0"
+        }`}
+      >
+        <div className="min-h-0 overflow-hidden">
+          <div
+            role="menu"
+            className="dock-drawer max-h-[min(76dvh,42rem)] overflow-y-auto overscroll-contain px-4 pt-2.5 pb-4 [touch-action:pan-y] sm:px-6"
+          >
+            {menu}
+          </div>
         </div>
-      ) : null}
-      <div className="dock-bar">{bar}</div>
+      </div>
+      <div className="dock-bar relative">{bar}</div>
     </div>
   );
 }
