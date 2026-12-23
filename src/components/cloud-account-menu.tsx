@@ -69,6 +69,7 @@ export function CloudAccountMenuSection({
   const lastSyncedAt = useVault((s) => s.lastSyncedAt);
   const syncError = useVault((s) => s.syncError);
   const autoSyncEnabled = useVault((s) => s.autoSyncEnabled);
+  const toggleAutoSync = useVault((s) => s.toggleAutoSync);
   const signInGoogle = useVault((s) => s.signInGoogle);
   const signOutGoogle = useVault((s) => s.signOutGoogle);
   const syncNow = useVault((s) => s.syncNow);
@@ -194,6 +195,34 @@ export function CloudAccountMenuSection({
           </span>
         </button>
 
+        <button
+          type="button"
+          role="switch"
+          aria-checked={autoSyncEnabled}
+          disabled={authBusy || isDeleting}
+          onClick={() => toggleAutoSync()}
+          className="flex min-h-[36px] w-full items-center justify-between gap-2 rounded-xl border border-white/[0.1] bg-white/[0.04] px-2.5 text-xs font-medium text-[#e5e5ea] transition-colors hover:bg-white/[0.08] disabled:opacity-60"
+        >
+          <span>Auto-sync</span>
+          <span className="inline-flex items-center gap-2">
+            <span className={`text-[11px] font-semibold ${autoSyncEnabled ? "text-[#409cff]" : "text-[#8e8e93]"}`}>
+              {autoSyncEnabled ? "On" : "Off"}
+            </span>
+            <span
+              aria-hidden="true"
+              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                autoSyncEnabled ? "bg-[#0a84ff]" : "bg-white/[0.16]"
+              }`}
+            >
+              <span
+                className={`size-3.5 rounded-full bg-white shadow-sm transition-transform ${
+                  autoSyncEnabled ? "translate-x-[18px]" : "translate-x-[3px]"
+                }`}
+              />
+            </span>
+          </span>
+        </button>
+
         {isBusy ? (
           <div className="rounded-xl border border-white/[0.1] bg-white/[0.04] p-2">
             <div className="flex items-center justify-between gap-2 text-[11px]">
@@ -232,7 +261,7 @@ export function CloudAccountMenuSection({
           </div>
         ) : (
           <div className="flex items-center justify-between gap-2 px-1 text-[11px] text-[#8e8e93]">
-            <span>{autoSyncEnabled ? "Auto-sync on" : "Tap Sync to save"}</span>
+            <span>{autoSyncEnabled ? "Syncs automatically" : "Manual sync only"}</span>
             <span className="truncate tabular-nums">{formatSyncTime(lastSyncedAt)}</span>
           </div>
         )}

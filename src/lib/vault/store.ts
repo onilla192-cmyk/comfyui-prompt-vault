@@ -49,7 +49,7 @@ type Notice = { text: string; error?: boolean } | null;
 
 type SyncStatus = "idle" | "loading" | "syncing" | "deleting" | "synced" | "error";
 
-type UiPrefs = { layouts: Record<string, boolean>; starredOnly: boolean };
+type UiPrefs = { layouts: Record<string, boolean>; starredOnly: boolean; autoSyncEnabled: boolean };
 
 const AUTO_SYNC_DELAY_MS = 1500;
 
@@ -112,9 +112,9 @@ function readPrefs(): UiPrefs {
   try {
     const value = JSON.parse(localStorage.getItem(UI_KEY) || "{}") as Partial<UiPrefs>;
     const layouts = value.layouts && typeof value.layouts === "object" ? value.layouts : {};
-    return { layouts, starredOnly: !!value.starredOnly };
+    return { layouts, starredOnly: !!value.starredOnly, autoSyncEnabled: value.autoSyncEnabled === true };
   } catch {
-    return { layouts: {}, starredOnly: false };
+    return { layouts: {}, starredOnly: false, autoSyncEnabled: false };
   }
 }
 
@@ -161,6 +161,7 @@ type State = {
   toast: (text: string, error?: boolean) => void;
   toggleLayout: (pageId: string) => void;
   toggleStarredOnly: () => void;
+  toggleAutoSync: () => void;
   toggleSelect: () => void;
   toggleSelected: (id: string) => void;
   setSelected: (ids: string[]) => void;
@@ -254,7 +255,6 @@ export const useVault = create<State>((set, get) => {
         syncProgress: null,
         lastSyncedAt: syncedAt,
         syncError: null,
-        autoSyncEnabled: true,
       });
       if (manual) {
         get().toast(changedCount === 0 ? "Already up to date." : "Synced to your Google account.");
@@ -267,18 +267,35 @@ export const useVault = create<State>((set, get) => {
         return;
       }
       if (get().cloudUser?.uid !== user.uid) return;
-      if (isQuotaExceededError(reason)) quotaPaused = true;
+      const quotaHit = isQuotaExceededError(reason);
+      if (quotaHit) {
+        quotaPaused = true;
+        persistPrefs({ layouts: get().layouts, starredOnly: get().starredOnly, autoSyncEnabled: false });
+      }
       const message = friendlySyncError(reason);
-      set({ syncStatus: "error", syncProgress: null, syncError: message, ...(isQuotaExceededError(reason) ? { autoSyncEnabled: false } : {}) });
+      set({
+        syncStatus: "error",
+        syncProgress: null,
+        syncError: message,
+        ...(quotaHit ? { autoSyncEnabled: false } : {}),
+      });
       if (manual) get().toast(message, true);
     } finally {
       if (syncAbortController === controller) {
         syncAbortController = null;
       }
       syncInFlight = false;
-      if (syncQueued && !controller.signal.aborted && get().cloudUser?.uid === user.uid && get().syncStatus !== "deleting") {
+      if (
+        syncQueued &&
+        !controller.signal.aborted &&
+        get().cloudUser?.uid === user.uid &&
+        get().syncStatus !== "deleting" &&
+        get().autoSyncEnabled
+      ) {
         syncQueued = false;
         scheduleAutoSync(true);
+      } else {
+        syncQueued = false;
       }
     }
   }
@@ -298,17 +315,15 @@ export const useVault = create<State>((set, get) => {
     );
   }
 
-  function scheduleAutoSync(force = false) {
+  function scheduleAutoSync(_force = false) {
     const user = get().cloudUser;
     if (!user || get().syncStatus === "deleting") return;
     // Always persist the signed-in account's latest snapshot to its isolated mirror
-    // so data and edits stay available across refreshes even if cloud quota is reached.
+    // so data and edits stay available across refreshes even if auto-sync is off or quota is reached.
     persistCloudMirrorSnapshot();
-    if (quotaPaused) return;
-    if (!force && !get().autoSyncEnabled) {
-      // Enable auto-sync as soon as the user modifies data while signed in,
-      // keeping all changes isolated inside their Gmail account only.
-      set({ autoSyncEnabled: true, syncStatus: "idle" });
+    if (quotaPaused || !get().autoSyncEnabled) {
+      clearAutoSyncTimer();
+      return;
     }
     clearAutoSyncTimer();
     autoSyncTimer = window.setTimeout(() => {
@@ -326,13 +341,14 @@ export const useVault = create<State>((set, get) => {
     cloudCache = createCloudSyncCache(toSafeDocId(nextUser.uid, "user"));
     const controller = new AbortController();
     syncAbortController = controller;
+    const savedAutoSync = readPrefs().autoSyncEnabled;
     set({
       cloudUser: nextUser,
       authReady: true,
       syncStatus: "loading",
       syncProgress: { phase: "loading", completed: 0, total: 1, label: "Checking cloud account…" },
       syncError: null,
-      autoSyncEnabled: false,
+      autoSyncEnabled: savedAutoSync,
       lastSyncedAt: null,
     });
 
@@ -363,7 +379,6 @@ export const useVault = create<State>((set, get) => {
             syncProgress: null,
             lastSyncedAt: loaded.lastSyncedAt,
             syncError: message,
-            autoSyncEnabled: false,
             screen: { name: "vault" },
             folderId: null,
             returnTo: null,
@@ -381,7 +396,6 @@ export const useVault = create<State>((set, get) => {
           syncProgress: null,
           lastSyncedAt: loaded.lastSyncedAt ?? Date.now(),
           syncError: null,
-          autoSyncEnabled: true,
           screen: { name: "vault" },
           folderId: null,
           returnTo: null,
@@ -398,7 +412,6 @@ export const useVault = create<State>((set, get) => {
           syncProgress: null,
           lastSyncedAt: null,
           syncError: null,
-          autoSyncEnabled: false,
         });
       }
     } catch (reason) {
@@ -408,7 +421,6 @@ export const useVault = create<State>((set, get) => {
             syncStatus: "idle",
             syncProgress: null,
             syncError: null,
-            autoSyncEnabled: false,
           });
         }
         return;
@@ -420,7 +432,6 @@ export const useVault = create<State>((set, get) => {
         syncStatus: "error",
         syncProgress: null,
         syncError: message,
-        autoSyncEnabled: false,
       });
       get().toast(message, true);
     } finally {
@@ -447,7 +458,7 @@ export const useVault = create<State>((set, get) => {
       deleteCloudConfirmOpen: false,
       lastSyncedAt: null,
       syncError: null,
-      autoSyncEnabled: false,
+      autoSyncEnabled: readPrefs().autoSyncEnabled,
       datasets: readDatasets(),
       presets,
       folders,
@@ -500,6 +511,7 @@ export const useVault = create<State>((set, get) => {
             ready: true,
             layouts: prefs.layouts,
             starredOnly: prefs.starredOnly,
+            autoSyncEnabled: prefs.autoSyncEnabled,
           });
           return;
         }
@@ -510,6 +522,7 @@ export const useVault = create<State>((set, get) => {
           folders,
           layouts: prefs.layouts,
           starredOnly: prefs.starredOnly,
+          autoSyncEnabled: prefs.autoSyncEnabled,
         });
       })();
       return bootPromise;
@@ -636,6 +649,7 @@ export const useVault = create<State>((set, get) => {
         await saveCloudMirror(user.uid, { datasets: [], presets: [], folders: [] }, null, false);
         const [presets, folders] = await Promise.all([loadPresets(), loadFolders()]);
         if (get().cloudUser?.uid !== user.uid || controller.signal.aborted) return;
+        persistPrefs({ layouts: get().layouts, starredOnly: get().starredOnly, autoSyncEnabled: false });
         set({
           datasets: readDatasets(),
           presets,
@@ -825,13 +839,33 @@ export const useVault = create<State>((set, get) => {
     },
     toggleLayout: (pageId) => {
       const layouts = { ...get().layouts, [pageId]: !get().layouts[pageId] };
-      persistPrefs({ layouts, starredOnly: get().starredOnly });
+      persistPrefs({ layouts, starredOnly: get().starredOnly, autoSyncEnabled: get().autoSyncEnabled });
       set({ layouts });
     },
     toggleStarredOnly: () => {
       const starredOnly = !get().starredOnly;
-      persistPrefs({ layouts: get().layouts, starredOnly });
+      persistPrefs({ layouts: get().layouts, starredOnly, autoSyncEnabled: get().autoSyncEnabled });
       set({ starredOnly });
+    },
+    toggleAutoSync: () => {
+      const next = !get().autoSyncEnabled;
+      persistPrefs({ layouts: get().layouts, starredOnly: get().starredOnly, autoSyncEnabled: next });
+      if (!next) {
+        clearAutoSyncTimer();
+        syncQueued = false;
+        const wasSyncing = get().syncStatus === "syncing";
+        if (wasSyncing) {
+          abortActiveSync();
+        }
+        set({
+          autoSyncEnabled: false,
+          ...(wasSyncing ? { syncStatus: "idle", syncProgress: null } : {}),
+        });
+        get().toast("Auto-sync turned off.");
+        return;
+      }
+      set({ autoSyncEnabled: true });
+      get().toast("Auto-sync turned on.");
     },
     toggleSelect: () => set({ selectMode: !get().selectMode, selected: [] }),
     toggleSelected: (id) =>

@@ -7,6 +7,7 @@ import type { VaultItem } from "@/lib/vault/types";
 import { ArrowLeft, Check, ChevronRight, Cloud, Copy, Download, Film, Image as ImageIcon, ImagePlus, Layers, Link2, Maximize2, Minimize2, Star, Trash2, Upload, X } from "lucide-react";
 import { CloudAccountMenuSection, CloudAvatar } from "./cloud-account-menu";
 import { ErrorBoundary } from "./error-boundary";
+import { IndexedDbViewerDialog } from "./indexeddb-viewer";
 import { PresetDetailView } from "./preset-detail-view";
 import { PresetsWorkspace } from "./presets-workspace";
 
@@ -461,6 +462,7 @@ function VaultDock({ favoritesActive = false }: { favoritesActive?: boolean }) {
   const transferCardsToLocal = useVault((s) => s.transferCardsToLocal);
   const [importing, setImporting] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [storageViewerOpen, setStorageViewerOpen] = useState(false);
   const [menu, setMenu] = useState(false);
   const closeMenu = () => setMenu(false);
   const presentedCards = visibleVaultCards(datasets, favoritesActive);
@@ -525,6 +527,17 @@ function VaultDock({ favoritesActive = false }: { favoritesActive?: boolean }) {
             ) : null}
             <p className="menu-label">View</p>
             <button type="button" className={`menu-item${grid ? " on" : ""}`} onClick={() => toggleGrid("library")}>Grid view</button>
+            <p className="menu-label">Storage</p>
+            <button
+              type="button"
+              className="menu-item"
+              onClick={() => {
+                closeMenu();
+                setStorageViewerOpen(true);
+              }}
+            >
+              IndexedDB viewer
+            </button>
           </>
         }
         bar={
@@ -566,6 +579,7 @@ function VaultDock({ favoritesActive = false }: { favoritesActive?: boolean }) {
         }
       />
       {importing ? <ImportDialog onClose={() => setImporting(false)} /> : null}
+      {storageViewerOpen ? <IndexedDbViewerDialog onClose={() => setStorageViewerOpen(false)} /> : null}
       {confirmClear ? (
         <Confirm
           title="Clear the whole library?"
