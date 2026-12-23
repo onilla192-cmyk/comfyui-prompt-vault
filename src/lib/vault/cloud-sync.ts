@@ -6,6 +6,7 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
+  getDocsFromCache,
   getDocsFromServer,
   limit,
   query,
@@ -474,19 +475,139 @@ export async function loadUserCloudState(
     cache.presetMediaById.clear();
   };
 
+  const tryFirestoreCacheFallback = async (reason: "quota" | "offline"): Promise<LoadedCloudState | null> => {
+    try {
+      const readCached = async (subcollection: "datasets" | "cards" | "presets" | "folders") => {
+        const q = query(collection(db, "users", safeUid, subcollection), where("ownerId", "==", safeUid), limit(QUERY_LIMIT));
+        const snap = await getDocsFromCache(q);
+        const map = new Map<string, Record<string, unknown>>();
+        for (const d of snap.docs) map.set(d.id, d.data() as Record<string, unknown>);
+        return map;
+      };
+      const [cDatasetMap, cCardMap, cPresetMap, cFolderMap] = await Promise.all([
+        readCached("datasets"),
+        readCached("cards"),
+        readCached("presets"),
+        readCached("folders"),
+      ]);
+      const hasAny =
+        Array.from(cCardMap.values()).some((d) => d.deleted !== true) ||
+        Array.from(cPresetMap.values()).some((d) => d.deleted !== true) ||
+        Array.from(cFolderMap.values()).some((d) => d.deleted !== true);
+      if (!hasAny) return null;
+
+      const cDatasetsById = new Map<string, Dataset>();
+      for (const [id, raw] of cDatasetMap.entries()) {
+        if (raw.deleted === true) continue;
+        cDatasetsById.set(id, {
+          id,
+          name: clampString(raw.name, 200) || "Dataset",
+          importedAt: clampString(raw.importedAt, 64) || new Date().toISOString(),
+          items: [],
+        });
+      }
+      for (const [cardId, raw] of cCardMap.entries()) {
+        if (raw.deleted === true) continue;
+        const datasetId = clampString(raw.datasetId, 128) || "handmade";
+        let page = cDatasetsById.get(datasetId);
+        if (!page) {
+          page = {
+            id: datasetId,
+            name: datasetId === "handmade" ? "Handmade cards" : "Synced cards",
+            importedAt: new Date().toISOString(),
+            items: [],
+          };
+          cDatasetsById.set(datasetId, page);
+        }
+        const rawRefs = Array.isArray(raw.mediaRefs) ? (raw.mediaRefs as Array<Record<string, unknown>>) : [];
+        const images: MediaRef[] = [];
+        for (const ref of rawRefs.slice(0, MAX_MEDIA_REFS)) {
+          if (!ref || typeof ref !== "object") continue;
+          const mediaId = typeof ref.mediaId === "string" ? ref.mediaId : "";
+          const posterMediaId = typeof ref.posterMediaId === "string" ? ref.posterMediaId : "";
+          const origCacheKey = clampString(ref.cacheKey, 200);
+          const origPosterKey = typeof ref.posterKey === "string" ? clampString(ref.posterKey, 200) : "";
+          const candidateKey = mediaId ? `cloud-${safeUid}-${mediaId}` : origCacheKey;
+          const hasBlob = candidateKey ? !!(await getBlob(candidateKey).catch(() => null)) : false;
+          const resolvedCacheKey = hasBlob ? candidateKey : origCacheKey || `missing-${cardId}`;
+          const candidatePosterKey = posterMediaId ? `cloud-${safeUid}-${posterMediaId}` : origPosterKey;
+          const hasPosterBlob = candidatePosterKey ? !!(await getBlob(candidatePosterKey).catch(() => null)) : false;
+          const resolvedPosterKey = hasPosterBlob ? candidatePosterKey : origPosterKey;
+          images.push({
+            id: clampString(ref.id, 128) || toSafeDocId(`ref-${cardId}`, "ref"),
+            cacheKey: resolvedCacheKey,
+            filename: clampString(ref.filename, 260) || "image",
+            mimeType: clampString(ref.mimeType, 100) || "image/png",
+            ...(resolvedPosterKey ? { posterKey: resolvedPosterKey } : {}),
+          });
+        }
+        page.items.push({
+          id: cardId,
+          name: clampString(raw.name, 300) || "Untitled card",
+          prompt: clampString(raw.prompt, MAX_STRING_PROMPT),
+          ...(typeof raw.hookedPrompts === "string" && raw.hookedPrompts
+            ? { hookedPrompts: clampString(raw.hookedPrompts, MAX_STRING_PROMPT) }
+            : {}),
+          ...(raw.favorited === true ? { favorited: true } : {}),
+          ...(raw.fromPreset === true ? { fromPreset: true } : {}),
+          images,
+        });
+      }
+      const cDatasets = Array.from(cDatasetsById.values()).filter((page) => page.items.length > 0);
+      const cPresets: Preset[] = [];
+      for (const [presetId, raw] of cPresetMap.entries()) {
+        if (raw.deleted === true) continue;
+        cPresets.push({
+          id: presetId,
+          title: clampString(raw.title, 300) || "Untitled preset",
+          prompt: clampString(raw.prompt, MAX_STRING_PROMPT),
+          createdAt: typeof raw.createdAtMs === "number" ? raw.createdAtMs : Date.now(),
+          ...(typeof raw.folderId === "string" && raw.folderId ? { folderId: raw.folderId } : {}),
+          ...(raw.starred === true ? { starred: true } : {}),
+          tags: sanitizeTags(Array.isArray(raw.tags) ? (raw.tags as PresetTag[]) : []),
+        });
+      }
+      const cFolders: Folder[] = [];
+      for (const [folderId, raw] of cFolderMap.entries()) {
+        if (raw.deleted === true) continue;
+        cFolders.push({
+          id: folderId,
+          name: clampString(raw.name, 200) || "Folder",
+          createdAt: typeof raw.createdAtMs === "number" ? raw.createdAtMs : Date.now(),
+          ...(typeof raw.parentId === "string" && raw.parentId ? { parentId: raw.parentId } : {}),
+        });
+      }
+      resetCache();
+      await saveCloudMirror(safeUid, { datasets: cDatasets, presets: cPresets, folders: cFolders }, null, true);
+      return {
+        hasSyncedData: true,
+        fromOfflineMirror: true,
+        offlineReason: reason,
+        lastSyncedAt: null,
+        datasets: cDatasets,
+        presets: cPresets,
+        folders: cFolders,
+      };
+    } catch {
+      return null;
+    }
+  };
+
   const tryMirrorFallback = async (reason: "quota" | "offline"): Promise<LoadedCloudState | null> => {
     const mirror = await loadCloudMirror(safeUid);
-    if (!mirror) return null;
-    resetCache();
-    return {
-      hasSyncedData: true,
-      fromOfflineMirror: true,
-      offlineReason: reason,
-      lastSyncedAt: mirror.lastSyncedAt,
-      datasets: mirror.datasets,
-      presets: mirror.presets,
-      folders: mirror.folders,
-    };
+    if (mirror) {
+      resetCache();
+      return {
+        hasSyncedData: true,
+        fromOfflineMirror: true,
+        offlineReason: reason,
+        lastSyncedAt: mirror.lastSyncedAt,
+        datasets: mirror.datasets,
+        presets: mirror.presets,
+        folders: mirror.folders,
+      };
+    }
+    return await tryFirestoreCacheFallback(reason);
   };
 
   let profileData: Record<string, unknown> | null = null;

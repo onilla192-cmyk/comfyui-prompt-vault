@@ -10,11 +10,36 @@ import {
   signOut,
   type User,
 } from "firebase/auth";
-import { doc, getDocFromServer, getFirestore } from "firebase/firestore";
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+} from "firebase/firestore";
 import firebaseConfig from "../../firebase-applet-config.json";
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+function createDb() {
+  if (typeof window === "undefined") {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+  try {
+    return initializeFirestore(
+      app,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      firebaseConfig.firestoreDatabaseId,
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+export const db = createDb();
 export const auth = getAuth(app);
 
 const googleProvider = new GoogleAuthProvider();
@@ -166,5 +191,3 @@ export async function signInWithGoogle(): Promise<User> {
 export async function signOutFromGoogle(): Promise<void> {
   await signOut(auth);
 }
-
-void testConnection();

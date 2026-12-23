@@ -308,13 +308,36 @@ function VaultGrid({ favoritesOnly = false }: { favoritesOnly?: boolean }) {
   const selected = useVault((s) => s.selected);
   const toggleSelected = useVault((s) => s.toggleSelected);
   const setScreen = useVault((s) => s.setScreen);
+  const cloudUser = useVault((s) => s.cloudUser);
+  const syncStatus = useVault((s) => s.syncStatus);
+  const syncError = useVault((s) => s.syncError);
+  const syncNow = useVault((s) => s.syncNow);
   const [creating, setCreating] = useState(false);
   const cards = visibleVaultCards(datasets, favoritesOnly);
   const depthHandlers = cardDepthHandlers({ maxTilt: grid ? 6 : 2.2, parallax: grid ? 5 : 2 });
   const newCardDepth = cardDepthHandlers({ maxTilt: grid ? 5 : 2, parallax: 0 });
+  const quotaBlocked = !!cloudUser && syncStatus === "error" && !!syncError;
 
   return (
     <section className={grid ? "board is-grid mt-0!" : "mt-0"}>
+      {!favoritesOnly && quotaBlocked ? (
+        <div
+          className={`mb-3 flex flex-col gap-2 rounded-2xl border border-[#ff453a]/25 bg-[#ff453a]/10 px-4 py-3 text-xs text-[#ffb4ae] sm:flex-row sm:items-center sm:justify-between ${
+            grid ? "col-span-full mb-0!" : ""
+          }`}
+        >
+          <p className="leading-relaxed">
+            {syncError} No saved copy of your synced account was found on this browser yet, so you're seeing local browser cards.
+          </p>
+          <button
+            type="button"
+            onClick={() => void syncNow()}
+            className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.14] bg-[#2a2a2e] px-3 text-xs font-semibold text-[#f5f5f7] transition-colors hover:bg-[#343438]"
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
       {favoritesOnly ? null : (
         <button
           type="button"
@@ -346,6 +369,32 @@ function VaultGrid({ favoritesOnly = false }: { favoritesOnly?: boolean }) {
           <Thumb item={item} />
         </button>
       ))}
+      {favoritesOnly && cards.length === 0 ? (
+        <div
+          className={`flex flex-col items-center justify-center rounded-2xl border border-white/[0.1] bg-[#1a1a1d] px-5 py-10 text-center ${
+            grid ? "col-span-full" : ""
+          }`}
+        >
+          <Star className="size-6 text-[#8e8e93]" />
+          <p className="mt-3 text-sm font-semibold text-[#f5f5f7]">
+            {quotaBlocked ? "Cloud favorites unavailable right now" : "No favorite cards yet"}
+          </p>
+          <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-[#98989f]">
+            {quotaBlocked
+              ? `${syncError} No saved copy of your synced favorites was stored on this browser yet.`
+              : "Open any card and tap Favorite to keep it here."}
+          </p>
+          {quotaBlocked ? (
+            <button
+              type="button"
+              onClick={() => void syncNow()}
+              className="mt-4 inline-flex h-9 items-center rounded-xl border border-white/[0.14] bg-[#2a2a2e] px-4 text-xs font-semibold text-[#f5f5f7] transition-colors hover:bg-[#343438]"
+            >
+              Retry
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {creating && !favoritesOnly ? <CreateCard onClose={() => setCreating(false)} /> : null}
     </section>
   );
