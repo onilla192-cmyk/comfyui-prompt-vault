@@ -131,6 +131,7 @@ type State = {
   syncProgress: SyncProgress | null;
   deleteCloudConfirmOpen: boolean;
   savingToLocal: boolean;
+  savingPresetsToLocal: boolean;
   lastSyncedAt: number | null;
   syncError: string | null;
   autoSyncEnabled: boolean;
@@ -155,6 +156,7 @@ type State = {
   closeDeleteCloudConfirm: () => void;
   deleteSyncedData: () => Promise<void>;
   transferCardsToLocal: (cardIds: string[]) => Promise<{ added: number; updated: number; total: number; missingMedia: number }>;
+  transferPresetsToLocal: () => Promise<{ presetsAdded: number; presetsUpdated: number; foldersAdded: number; foldersUpdated: number }>;
   setScreen: (screen: Screen) => void;
   setFolderId: (folderId: string | null) => void;
   goBack: () => void;
@@ -478,6 +480,7 @@ export const useVault = create<State>((set, get) => {
     syncProgress: null,
     deleteCloudConfirmOpen: false,
     savingToLocal: false,
+    savingPresetsToLocal: false,
     lastSyncedAt: null,
     syncError: null,
     autoSyncEnabled: false,
@@ -814,6 +817,80 @@ export const useVault = create<State>((set, get) => {
         return { added: 0, updated: 0, total: 0, missingMedia: 0 };
       } finally {
         set({ savingToLocal: false });
+      }
+    },
+    transferPresetsToLocal: async () => {
+      const sourceFolders = get().folders;
+      const sourcePresets = get().presets;
+      if (!sourceFolders.length && !sourcePresets.length) {
+        get().toast("No presets or folders to save.");
+        return { presetsAdded: 0, presetsUpdated: 0, foldersAdded: 0, foldersUpdated: 0 };
+      }
+      if (get().savingPresetsToLocal) {
+        return { presetsAdded: 0, presetsUpdated: 0, foldersAdded: 0, foldersUpdated: 0 };
+      }
+      set({ savingPresetsToLocal: true });
+      try {
+        const [existingFolders, existingPresets] = await Promise.all([loadFolders(), loadPresets()]);
+        const existingFolderIds = new Set(existingFolders.map((folder) => folder.id));
+        const existingPresetIds = new Set(existingPresets.map((preset) => preset.id));
+
+        let foldersAdded = 0;
+        let foldersUpdated = 0;
+        for (const folder of sourceFolders) {
+          const cleanFolder: Folder = {
+            id: folder.id,
+            name: folder.name,
+            createdAt: folder.createdAt,
+            ...(folder.parentId ? { parentId: folder.parentId } : {}),
+          };
+          await saveFolder(cleanFolder);
+          if (existingFolderIds.has(cleanFolder.id)) {
+            foldersUpdated += 1;
+          } else {
+            existingFolderIds.add(cleanFolder.id);
+            foldersAdded += 1;
+          }
+        }
+
+        let presetsAdded = 0;
+        let presetsUpdated = 0;
+        for (const preset of sourcePresets) {
+          const cleanItem: Preset = {
+            id: preset.id,
+            title: preset.title,
+            prompt: preset.prompt,
+            createdAt: preset.createdAt,
+            ...(preset.folderId ? { folderId: preset.folderId } : {}),
+            ...(preset.starred ? { starred: true } : {}),
+            ...(preset.tags?.length ? { tags: preset.tags.map((tag) => ({ ...tag })) } : {}),
+            ...(preset.thumbnail ? { thumbnail: { ...preset.thumbnail } } : {}),
+          };
+          await savePreset(cleanItem);
+          if (existingPresetIds.has(cleanItem.id)) {
+            presetsUpdated += 1;
+          } else {
+            existingPresetIds.add(cleanItem.id);
+            presetsAdded += 1;
+          }
+        }
+
+        const totalPresets = presetsAdded + presetsUpdated;
+        const totalFolders = foldersAdded + foldersUpdated;
+        const parts: string[] = [];
+        if (totalPresets > 0) parts.push(`${totalPresets} preset${totalPresets === 1 ? "" : "s"}`);
+        if (totalFolders > 0) parts.push(`${totalFolders} folder${totalFolders === 1 ? "" : "s"}`);
+        get().toast(`Saved ${parts.join(" and ")} to browser storage.`);
+        return { presetsAdded, presetsUpdated, foldersAdded, foldersUpdated };
+      } catch (reason) {
+        const message =
+          reason instanceof Error && reason.name === "QuotaExceededError"
+            ? "Browser storage is full. Could not save presets locally."
+            : "Could not save presets to browser storage.";
+        get().toast(message, true);
+        return { presetsAdded: 0, presetsUpdated: 0, foldersAdded: 0, foldersUpdated: 0 };
+      } finally {
+        set({ savingPresetsToLocal: false });
       }
     },
     setScreen: (screen) => {
