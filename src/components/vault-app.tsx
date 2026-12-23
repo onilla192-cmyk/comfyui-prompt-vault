@@ -631,18 +631,18 @@ function VaultDock({
               onClick={onPrev}
               aria-label="Previous page"
               title="Previous page"
-              className="btn w-11 justify-center justify-self-start px-0! disabled:opacity-35 disabled:hover:border-white/[0.13] disabled:hover:bg-[#2c2c2e]"
+              className="dock-seg"
             >
-              <ChevronLeft className="size-4.5 shrink-0" />
+              <ChevronLeft className="size-5 shrink-0 stroke-[2]" />
             </button>
             <button
               type="button"
               aria-label="Menu"
               aria-expanded={menu}
               onClick={() => setMenu((open) => !open)}
-              className={`btn w-12 justify-center justify-self-center px-0!${menu ? " btn-on" : ""}`}
+              className={`dock-seg${menu ? " is-open" : ""}`}
             >
-              <Menu className="size-4.5 shrink-0" />
+              <Menu className="size-5 shrink-0 stroke-[2]" />
             </button>
             <button
               type="button"
@@ -650,9 +650,9 @@ function VaultDock({
               onClick={onNext}
               aria-label="Next page"
               title="Next page"
-              className="btn w-11 justify-center justify-self-end px-0! disabled:opacity-35 disabled:hover:border-white/[0.13] disabled:hover:bg-[#2c2c2e]"
+              className="dock-seg"
             >
-              <ChevronRight className="size-4.5 shrink-0" />
+              <ChevronRight className="size-5 shrink-0 stroke-[2]" />
             </button>
           </>
         }
