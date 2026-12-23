@@ -5,7 +5,9 @@ import {
   SyncCancelledError,
   createCloudSyncCache,
   deleteUserCloudData,
+  isQuotaExceededError,
   loadUserCloudState,
+  saveCloudMirror,
   syncAllToCloud,
   toSafeDocId,
   upsertAccountProfile,
@@ -58,6 +60,7 @@ let syncAbortController: AbortController | null = null;
 let cloudArchived: ArchivedIds = emptyArchived();
 let cloudCache: CloudSyncCache = createCloudSyncCache(null);
 let cloudLoadFailed = false;
+let quotaPaused = false;
 
 function abortActiveSync() {
   if (syncAbortController) {
@@ -83,12 +86,15 @@ function clearAutoSyncTimer() {
 }
 
 function friendlySyncError(reason: unknown): string {
+  if (isQuotaExceededError(reason)) {
+    return "Cloud quota reached (resets at midnight Pacific). Showing your saved account copy.";
+  }
   const raw = reason instanceof Error ? reason.message : String(reason);
   if (raw.includes("permission-denied") || raw.includes("Missing or insufficient permissions")) {
     return "Cloud sync was blocked by account permissions. Please sign in again with a verified Google account.";
   }
   if (raw.includes("offline") || raw.includes("network") || raw.includes("unavailable")) {
-    return "You appear to be offline. Changes remain in this window until sync succeeds.";
+    return "You appear to be offline. Changes remain saved in this account copy until sync succeeds.";
   }
   if (raw.startsWith("{") && raw.includes("\"error\"")) {
     try {
@@ -239,6 +245,7 @@ export const useVault = create<State>((set, get) => {
       for (const id of archivedSnapshot.cards) cloudArchived.cards.delete(id);
       for (const id of archivedSnapshot.presets) cloudArchived.presets.delete(id);
       for (const id of archivedSnapshot.folders) cloudArchived.folders.delete(id);
+      quotaPaused = false;
       set({
         syncStatus: "synced",
         syncProgress: null,
@@ -257,8 +264,9 @@ export const useVault = create<State>((set, get) => {
         return;
       }
       if (get().cloudUser?.uid !== user.uid) return;
+      if (isQuotaExceededError(reason)) quotaPaused = true;
       const message = friendlySyncError(reason);
-      set({ syncStatus: "error", syncProgress: null, syncError: message });
+      set({ syncStatus: "error", syncProgress: null, syncError: message, ...(isQuotaExceededError(reason) ? { autoSyncEnabled: false } : {}) });
       if (manual) get().toast(message, true);
     } finally {
       if (syncAbortController === controller) {
@@ -272,9 +280,28 @@ export const useVault = create<State>((set, get) => {
     }
   }
 
+  function persistCloudMirrorSnapshot() {
+    const user = get().cloudUser;
+    if (!user) return;
+    void saveCloudMirror(
+      user.uid,
+      {
+        datasets: get().datasets,
+        presets: get().presets,
+        folders: get().folders,
+      },
+      get().lastSyncedAt,
+      true,
+    );
+  }
+
   function scheduleAutoSync(force = false) {
     const user = get().cloudUser;
     if (!user || get().syncStatus === "deleting") return;
+    // Always persist the signed-in account's latest snapshot to its isolated mirror
+    // so data and edits stay available across refreshes even if cloud quota is reached.
+    persistCloudMirrorSnapshot();
+    if (quotaPaused) return;
     if (!force && !get().autoSyncEnabled) {
       // Enable auto-sync as soon as the user modifies data while signed in,
       // keeping all changes isolated inside their Gmail account only.
@@ -319,6 +346,30 @@ export const useVault = create<State>((set, get) => {
       if (get().cloudUser?.uid !== nextUser.uid || controller.signal.aborted) return;
       cloudLoadFailed = false;
       if (loaded.hasSyncedData) {
+        if (loaded.fromOfflineMirror) {
+          quotaPaused = loaded.offlineReason === "quota";
+          const message =
+            loaded.offlineReason === "quota"
+              ? "Cloud quota reached (resets at midnight Pacific). Showing your saved account copy."
+              : "You appear to be offline. Showing your saved account copy.";
+          set({
+            datasets: loaded.datasets,
+            presets: loaded.presets,
+            folders: loaded.folders,
+            syncStatus: "idle",
+            syncProgress: null,
+            lastSyncedAt: loaded.lastSyncedAt,
+            syncError: message,
+            autoSyncEnabled: false,
+            screen: { name: "vault" },
+            folderId: null,
+            returnTo: null,
+            selectMode: false,
+            selected: [],
+          });
+          get().toast(message);
+          return;
+        }
         set({
           datasets: loaded.datasets,
           presets: loaded.presets,
@@ -381,6 +432,7 @@ export const useVault = create<State>((set, get) => {
     abortActiveSync();
     syncQueued = false;
     cloudLoadFailed = false;
+    quotaPaused = false;
     cloudArchived = emptyArchived();
     cloudCache = createCloudSyncCache(null);
     const [presets, folders] = await Promise.all([loadPresets(), loadFolders()]);
@@ -520,6 +572,7 @@ export const useVault = create<State>((set, get) => {
     syncNow: async () => {
       const user = get().cloudUser;
       if (!user || get().syncStatus === "deleting") return;
+      quotaPaused = false;
       if (cloudLoadFailed) {
         await loadCloudForUser(user);
         return;
@@ -576,6 +629,7 @@ export const useVault = create<State>((set, get) => {
         cloudArchived = emptyArchived();
         cloudCache = createCloudSyncCache(toSafeDocId(user.uid, "user"));
         cloudCache.ready = true;
+        await saveCloudMirror(user.uid, { datasets: [], presets: [], folders: [] }, null, false);
         const [presets, folders] = await Promise.all([loadPresets(), loadFolders()]);
         if (get().cloudUser?.uid !== user.uid || controller.signal.aborted) return;
         set({

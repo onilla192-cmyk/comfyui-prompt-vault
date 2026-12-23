@@ -47,6 +47,8 @@ export type ArchivedIds = {
 export type LoadedCloudState = {
   hasSyncedData: boolean;
   recoveredFromCollections?: boolean;
+  fromOfflineMirror?: boolean;
+  offlineReason?: "quota" | "offline";
   lastSyncedAt: number | null;
   datasets: Dataset[];
   presets: Preset[];
@@ -278,6 +280,17 @@ function presetFingerprint(preset: Preset): string {
   ]);
 }
 
+export function isQuotaExceededError(error: unknown): boolean {
+  const raw = error instanceof Error ? `${error.name} ${error.message}` : String(error);
+  const lower = raw.toLowerCase();
+  return (
+    lower.includes("resource-exhausted") ||
+    lower.includes("quota exceeded") ||
+    lower.includes("quota-exceeded") ||
+    lower.includes("too many requests")
+  );
+}
+
 function isOfflineLikeError(error: unknown): boolean {
   const raw = error instanceof Error ? `${error.name} ${error.message}` : String(error);
   const lower = raw.toLowerCase();
@@ -289,10 +302,76 @@ function isOfflineLikeError(error: unknown): boolean {
   );
 }
 
+type CloudMirrorRecord = {
+  active: boolean;
+  savedAt: number;
+  lastSyncedAt: number | null;
+  datasets: Dataset[];
+  presets: Preset[];
+  folders: Folder[];
+};
+
+function mirrorBlobKey(safeUid: string): string {
+  return `cloud-mirror-${safeUid}`;
+}
+
+export async function saveCloudMirror(
+  uid: string,
+  snapshot: CloudSnapshot,
+  lastSyncedAt: number | null,
+  active = true,
+): Promise<void> {
+  const safeUid = toSafeDocId(uid, "user");
+  const record: CloudMirrorRecord = {
+    active,
+    savedAt: Date.now(),
+    lastSyncedAt,
+    datasets: snapshot.datasets,
+    presets: snapshot.presets,
+    folders: snapshot.folders,
+  };
+  try {
+    const blob = new Blob([JSON.stringify(record)], { type: "application/json" });
+    await putBlob(mirrorBlobKey(safeUid), blob);
+  } catch {
+    // Non-fatal: mirror caching should never break active app flow
+  }
+}
+
+export async function loadCloudMirror(uid: string): Promise<{
+  lastSyncedAt: number | null;
+  datasets: Dataset[];
+  presets: Preset[];
+  folders: Folder[];
+} | null> {
+  const safeUid = toSafeDocId(uid, "user");
+  try {
+    const blob = await getBlob(mirrorBlobKey(safeUid));
+    if (!blob) return null;
+    const text = await blob.text();
+    const parsed = JSON.parse(text) as Partial<CloudMirrorRecord>;
+    if (!parsed || parsed.active === false) return null;
+    if (!Array.isArray(parsed.datasets) || !Array.isArray(parsed.presets) || !Array.isArray(parsed.folders)) {
+      return null;
+    }
+    return {
+      lastSyncedAt: typeof parsed.lastSyncedAt === "number" ? parsed.lastSyncedAt : null,
+      datasets: parsed.datasets,
+      presets: parsed.presets,
+      folders: parsed.folders,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function getDocServerFirst(path: string, ref: ReturnType<typeof doc>) {
   try {
     return await getDocFromServer(ref);
   } catch (error) {
+    if (isQuotaExceededError(error)) {
+      throw error;
+    }
     if (isOfflineLikeError(error)) {
       return await getDoc(ref);
     }
@@ -310,6 +389,7 @@ async function listUserCollectionDocs(
   try {
     const snap = preferServer
       ? await getDocsFromServer(q).catch(async (error) => {
+          if (isQuotaExceededError(error)) throw error;
           if (isOfflineLikeError(error)) return await getDocs(q);
           throw error;
         })
@@ -320,6 +400,7 @@ async function listUserCollectionDocs(
     }
     return map;
   } catch (error) {
+    if (isQuotaExceededError(error)) throw error;
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
@@ -376,18 +457,9 @@ export async function loadUserCloudState(
   await ensureAuthTokenReady();
   throwIfAborted(signal);
 
-  let profileData: Record<string, unknown> | null = null;
-  try {
-    const snap = await getDocServerFirst(profilePath, doc(db, "users", safeUid, "profile", "account"));
-    profileData = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
-  } catch (error) {
-    if (error instanceof Error && error.message.startsWith("{")) throw error;
-    handleFirestoreError(error, OperationType.GET, profilePath);
-  }
-  throwIfAborted(signal);
-
   const cache = options?.cache && options.cache.uid === safeUid ? options.cache : null;
-  if (cache) {
+  const resetCache = () => {
+    if (!cache) return;
     cache.ready = false;
     cache.datasets.clear();
     cache.cards.clear();
@@ -400,18 +472,70 @@ export async function loadUserCloudState(
     cache.existingMedia.clear();
     cache.mediaByRefKey.clear();
     cache.presetMediaById.clear();
-  }
+  };
 
-  // Always check synced collections from the server so an interrupted/partial sync
-  // (where profile/account wasn't finalized yet) still restores cleanly on refresh.
+  const tryMirrorFallback = async (reason: "quota" | "offline"): Promise<LoadedCloudState | null> => {
+    const mirror = await loadCloudMirror(safeUid);
+    if (!mirror) return null;
+    resetCache();
+    return {
+      hasSyncedData: true,
+      fromOfflineMirror: true,
+      offlineReason: reason,
+      lastSyncedAt: mirror.lastSyncedAt,
+      datasets: mirror.datasets,
+      presets: mirror.presets,
+      folders: mirror.folders,
+    };
+  };
+
+  let profileData: Record<string, unknown> | null = null;
+  try {
+    const snap = await getDocServerFirst(profilePath, doc(db, "users", safeUid, "profile", "account"));
+    profileData = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
+  } catch (error) {
+    if (isQuotaExceededError(error)) {
+      const fallback = await tryMirrorFallback("quota");
+      if (fallback) return fallback;
+      throw error;
+    }
+    if (isOfflineLikeError(error)) {
+      const fallback = await tryMirrorFallback("offline");
+      if (fallback) return fallback;
+    }
+    if (error instanceof Error && error.message.startsWith("{")) throw error;
+    handleFirestoreError(error, OperationType.GET, profilePath);
+  }
+  throwIfAborted(signal);
+
+  resetCache();
+
+  // Always check lightweight text collections first; fetch only missing media docs
+  // so refreshes don't burn thousands of read units re-downloading cached images.
   onProgress?.({ phase: "loading", completed: 0, total: 1, label: "Reading synced collections…" });
-  const [datasetMap, cardMap, presetMap, folderMap, mediaMap] = await Promise.all([
-    listUserCollectionDocs(safeUid, "datasets", true),
-    listUserCollectionDocs(safeUid, "cards", true),
-    listUserCollectionDocs(safeUid, "presets", true),
-    listUserCollectionDocs(safeUid, "folders", true),
-    listUserCollectionDocs(safeUid, "media", true),
-  ]);
+  let datasetMap: Map<string, Record<string, unknown>>;
+  let cardMap: Map<string, Record<string, unknown>>;
+  let presetMap: Map<string, Record<string, unknown>>;
+  let folderMap: Map<string, Record<string, unknown>>;
+  try {
+    [datasetMap, cardMap, presetMap, folderMap] = await Promise.all([
+      listUserCollectionDocs(safeUid, "datasets", true),
+      listUserCollectionDocs(safeUid, "cards", true),
+      listUserCollectionDocs(safeUid, "presets", true),
+      listUserCollectionDocs(safeUid, "folders", true),
+    ]);
+  } catch (error) {
+    if (isQuotaExceededError(error)) {
+      const fallback = await tryMirrorFallback("quota");
+      if (fallback) return fallback;
+      throw error;
+    }
+    if (isOfflineLikeError(error)) {
+      const fallback = await tryMirrorFallback("offline");
+      if (fallback) return fallback;
+    }
+    throw error;
+  }
   throwIfAborted(signal);
 
   if (cache) {
@@ -419,7 +543,6 @@ export async function loadUserCloudState(
     for (const id of cardMap.keys()) cache.existingCards.add(id);
     for (const id of presetMap.keys()) cache.existingPresets.add(id);
     for (const id of folderMap.keys()) cache.existingFolders.add(id);
-    for (const id of mediaMap.keys()) cache.existingMedia.add(id);
   }
 
   const hasLiveDocs =
@@ -440,36 +563,113 @@ export async function loadUserCloudState(
     };
   }
 
-  const totalSteps = Math.max(1, mediaMap.size + cardMap.size + presetMap.size + folderMap.size);
+  // Load account-scoped mirror so already-cached preset thumbnails skip Firestore media downloads
+  const existingMirror = await loadCloudMirror(safeUid);
+  const mirroredPresetThumb = new Map<string, Thumbnail>();
+  if (existingMirror) {
+    for (const preset of existingMirror.presets) {
+      if (preset.thumbnail?.dataUrl || preset.thumbnail?.posterDataUrl) {
+        mirroredPresetThumb.set(preset.id, preset.thumbnail);
+      }
+    }
+  }
+
+  // Identify only the media IDs we don't already have cached locally
+  const referencedMediaIds = new Set<string>();
+  const missingMediaIds = new Set<string>();
+  for (const raw of cardMap.values()) {
+    if (raw.deleted === true) continue;
+    const rawRefs = Array.isArray(raw.mediaRefs) ? (raw.mediaRefs as Array<Record<string, unknown>>) : [];
+    for (const ref of rawRefs.slice(0, MAX_MEDIA_REFS)) {
+      if (!ref || typeof ref !== "object") continue;
+      for (const field of ["mediaId", "posterMediaId"] as const) {
+        const mediaId = typeof ref[field] === "string" ? ref[field] : "";
+        if (!mediaId) continue;
+        referencedMediaIds.add(mediaId);
+      }
+    }
+  }
+  for (const [presetId, raw] of presetMap.entries()) {
+    if (raw.deleted === true) continue;
+    const meta = raw.thumbnailMeta && typeof raw.thumbnailMeta === "object"
+      ? (raw.thumbnailMeta as Record<string, unknown>)
+      : null;
+    if (!meta) continue;
+    const hasMirroredThumb = mirroredPresetThumb.has(presetId);
+    for (const field of ["mediaId", "posterMediaId"] as const) {
+      const mediaId = typeof meta[field] === "string" ? meta[field] : "";
+      if (!mediaId) continue;
+      referencedMediaIds.add(mediaId);
+      if (!hasMirroredThumb) missingMediaIds.add(mediaId);
+    }
+  }
+
+  const localMediaKeyMap = new Map<string, string>();
+  const mediaMap = new Map<string, Record<string, unknown>>();
+  for (const mediaId of referencedMediaIds) {
+    const scopedKey = `cloud-${safeUid}-${mediaId}`;
+    const existingBlob = await getBlob(scopedKey).catch(() => null);
+    if (existingBlob) {
+      localMediaKeyMap.set(mediaId, scopedKey);
+      if (cache) cache.existingMedia.add(mediaId);
+    } else {
+      missingMediaIds.add(mediaId);
+    }
+  }
+
+  if (missingMediaIds.size > 0) {
+    onProgress?.({
+      phase: "loading",
+      completed: 0,
+      total: missingMediaIds.size,
+      label: `Downloading ${missingMediaIds.size} new image${missingMediaIds.size === 1 ? "" : "s"}…`,
+    });
+    let downloaded = 0;
+    for (const mediaId of missingMediaIds) {
+      throwIfAborted(signal);
+      const mediaPath = `users/${safeUid}/media/${mediaId}`;
+      try {
+        const snap = await getDocServerFirst(mediaPath, doc(db, "users", safeUid, "media", mediaId));
+        if (snap.exists()) {
+          const data = snap.data() as Record<string, unknown>;
+          mediaMap.set(mediaId, data);
+          if (cache) cache.existingMedia.add(mediaId);
+          const dataUrl = typeof data.dataUrl === "string" ? data.dataUrl : "";
+          if (dataUrl && dataUrl.startsWith("data:")) {
+            const scopedKey = `cloud-${safeUid}-${mediaId}`;
+            localMediaKeyMap.set(mediaId, scopedKey);
+            try {
+              const blob = decodeDataUrl(dataUrl);
+              await putBlob(scopedKey, blob);
+            } catch {
+              // Skip unreadable media without breaking text sync
+            }
+          }
+        }
+      } catch (error) {
+        if (isQuotaExceededError(error)) {
+          // Stop fetching remaining images — keep everything already restored & cached
+          break;
+        }
+        // Skip single missing media doc without breaking the rest of the library
+      }
+      downloaded += 1;
+      onProgress?.({
+        phase: "loading",
+        completed: downloaded,
+        total: missingMediaIds.size,
+        label: "Downloading images…",
+      });
+    }
+  }
+
+  const totalSteps = Math.max(1, cardMap.size + presetMap.size + folderMap.size);
   let completed = 0;
   const report = (label: string) => {
     completed = Math.min(totalSteps, completed + 1);
     onProgress?.({ phase: "loading", completed, total: totalSteps, label });
   };
   onProgress?.({ phase: "loading", completed: 0, total: totalSteps, label: "Restoring synced data…" });
-
-  // Cache synced media thumbnails additively into IndexedDB using account-scoped keys
-  const localMediaKeyMap = new Map<string, string>();
-  for (const [mediaId, raw] of mediaMap.entries()) {
-    throwIfAborted(signal);
-    const dataUrl = typeof raw.dataUrl === "string" ? raw.dataUrl : "";
-    if (!dataUrl || !dataUrl.startsWith("data:")) {
-      report("Loading media…");
-      continue;
-    }
-    const scopedKey = `cloud-${safeUid}-${mediaId}`;
-    localMediaKeyMap.set(mediaId, scopedKey);
-    try {
-      const existing = await getBlob(scopedKey);
-      if (!existing) {
-        const blob = decodeDataUrl(dataUrl);
-        await putBlob(scopedKey, blob);
-      }
-    } catch {
-      // Skip unreadable media without breaking text sync
-    }
-    report("Loading media…");
-  }
 
   const datasetsById = new Map<string, Dataset>();
   for (const [id, raw] of datasetMap.entries()) {
@@ -594,6 +794,22 @@ export async function loadUserCloudState(
               : "image/jpeg",
           size: typeof meta.size === "number" ? meta.size : 0,
         };
+      } else if (mirroredPresetThumb.has(presetId)) {
+        thumbnail = mirroredPresetThumb.get(presetId);
+      } else if (mediaId && localMediaKeyMap.has(mediaId)) {
+        const cachedBlob = await getBlob(localMediaKeyMap.get(mediaId)!).catch(() => null);
+        if (cachedBlob) {
+          const cachedDataUrl = await blobToDataUrl(cachedBlob).catch(() => "");
+          if (cachedDataUrl) {
+            thumbnail = {
+              dataUrl: cachedDataUrl,
+              width: typeof meta.width === "number" ? meta.width : 0,
+              height: typeof meta.height === "number" ? meta.height : 0,
+              type: clampString(meta.type, 100) || cachedBlob.type || "image/webp",
+              size: typeof meta.size === "number" ? meta.size : cachedBlob.size,
+            };
+          }
+        }
       }
     }
     const loadedPreset: Preset = {
@@ -635,10 +851,13 @@ export async function loadUserCloudState(
 
   if (cache) cache.ready = true;
 
+  const finalLastSyncedAt = profileData ? toTimestampMillis(profileData.lastSyncedAt) : null;
+  await saveCloudMirror(safeUid, { datasets, presets, folders }, finalLastSyncedAt, true);
+
   return {
     hasSyncedData: true,
     recoveredFromCollections: !profileFlag && hasLiveDocs,
-    lastSyncedAt: profileData ? toTimestampMillis(profileData.lastSyncedAt) : null,
+    lastSyncedAt: finalLastSyncedAt,
     datasets,
     presets,
     folders,
@@ -1139,9 +1358,11 @@ export async function syncAllToCloud(
   // 5. Update private profile doc with final synced timestamp
   throwIfAborted(signal);
   await upsertAccountProfile(user, true);
+  const syncedAt = Date.now();
+  await saveCloudMirror(uid, snapshot, syncedAt, true);
   report("Sync complete");
 
-  return { syncedAt: Date.now(), changedCount };
+  return { syncedAt, changedCount };
 }
 
 /**
