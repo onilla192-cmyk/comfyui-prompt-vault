@@ -24,6 +24,7 @@ import {
   deleteBlobs,
   downloadJson,
   ensureSeed,
+  getBlob,
   importDatasetRecords,
   isImageOrMp4,
   isVideoMime,
@@ -129,6 +130,7 @@ type State = {
   syncStatus: SyncStatus;
   syncProgress: SyncProgress | null;
   deleteCloudConfirmOpen: boolean;
+  savingToLocal: boolean;
   lastSyncedAt: number | null;
   syncError: string | null;
   autoSyncEnabled: boolean;
@@ -152,6 +154,7 @@ type State = {
   openDeleteCloudConfirm: () => void;
   closeDeleteCloudConfirm: () => void;
   deleteSyncedData: () => Promise<void>;
+  transferCardsToLocal: (cardIds: string[]) => Promise<{ added: number; updated: number; total: number; missingMedia: number }>;
   setScreen: (screen: Screen) => void;
   setFolderId: (folderId: string | null) => void;
   goBack: () => void;
@@ -463,6 +466,7 @@ export const useVault = create<State>((set, get) => {
     syncStatus: "idle",
     syncProgress: null,
     deleteCloudConfirmOpen: false,
+    savingToLocal: false,
     lastSyncedAt: null,
     syncError: null,
     autoSyncEnabled: false,
@@ -663,6 +667,139 @@ export const useVault = create<State>((set, get) => {
         if (syncAbortController === controller) {
           syncAbortController = null;
         }
+      }
+    },
+    transferCardsToLocal: async (cardIds) => {
+      const idSet = new Set(cardIds);
+      if (!idSet.size) {
+        get().toast("No cards on this page to save.");
+        return { added: 0, updated: 0, total: 0, missingMedia: 0 };
+      }
+      if (get().savingToLocal) {
+        return { added: 0, updated: 0, total: 0, missingMedia: 0 };
+      }
+      set({ savingToLocal: true });
+      try {
+        const sourceDatasets = get().datasets;
+        const localDatasets: Dataset[] = readDatasets().map((page) => ({
+          ...page,
+          items: [...page.items],
+        }));
+        const copiedKeys = new Map<string, string>();
+        let added = 0;
+        let updated = 0;
+        let missingMedia = 0;
+
+        async function copyBlobToLocalKey(sourceKey: string, prefix: string, existingLocalKey?: string): Promise<string> {
+          const cached = copiedKeys.get(sourceKey);
+          if (cached) return cached;
+          const sourceBlob = await getBlob(sourceKey);
+          if (existingLocalKey && !existingLocalKey.startsWith("cloud-")) {
+            const existingBlob = await getBlob(existingLocalKey);
+            if (existingBlob && (!sourceBlob || (existingBlob.size === sourceBlob.size && existingBlob.type === sourceBlob.type))) {
+              copiedKeys.set(sourceKey, existingLocalKey);
+              return existingLocalKey;
+            }
+          }
+          if (!sourceBlob) {
+            missingMedia += 1;
+            return sourceKey;
+          }
+          const localKey = newId(prefix);
+          await putBlob(localKey, sourceBlob);
+          copiedKeys.set(sourceKey, localKey);
+          return localKey;
+        }
+
+        function findExistingCard(cardId: string): { dataset: Dataset; index: number; item: VaultItem } | null {
+          for (const dataset of localDatasets) {
+            const index = dataset.items.findIndex((entry) => entry.id === cardId);
+            if (index !== -1) return { dataset, index, item: dataset.items[index] };
+          }
+          return null;
+        }
+
+        for (const sourcePage of sourceDatasets) {
+          const matchingItems = sourcePage.items.filter((item) => idSet.has(item.id));
+          if (!matchingItems.length) continue;
+
+          let targetDataset = localDatasets.find((page) => page.id === sourcePage.id);
+          if (!targetDataset) {
+            targetDataset = {
+              id: sourcePage.id,
+              name: sourcePage.name,
+              importedAt: sourcePage.importedAt,
+              items: [],
+            };
+            localDatasets.push(targetDataset);
+          }
+
+          for (const sourceItem of matchingItems) {
+            const existing = findExistingCard(sourceItem.id);
+            const nextImages: VaultItem["images"] = [];
+            for (const ref of sourceItem.images) {
+              const existingRef = existing?.item.images.find((entry) => entry.id === ref.id);
+              const cacheKey = await copyBlobToLocalKey(ref.cacheKey, "media", existingRef?.cacheKey);
+              let posterKey: string | undefined;
+              if (ref.posterKey) {
+                posterKey = await copyBlobToLocalKey(ref.posterKey, "poster", existingRef?.posterKey);
+              }
+              nextImages.push({
+                id: ref.id,
+                cacheKey,
+                filename: ref.filename,
+                mimeType: ref.mimeType,
+                ...(posterKey ? { posterKey } : {}),
+              });
+            }
+            const nextItem: VaultItem = {
+              id: sourceItem.id,
+              name: sourceItem.name,
+              prompt: sourceItem.prompt,
+              ...(sourceItem.hookedPrompts !== undefined ? { hookedPrompts: sourceItem.hookedPrompts } : {}),
+              ...(sourceItem.favorited ? { favorited: true } : {}),
+              ...(sourceItem.fromPreset ? { fromPreset: true } : {}),
+              images: nextImages,
+            };
+            if (existing) {
+              existing.dataset.items[existing.index] = nextItem;
+              updated += 1;
+            } else {
+              targetDataset.items.push(nextItem);
+              added += 1;
+            }
+          }
+        }
+
+        const total = added + updated;
+        if (!total) {
+          get().toast("No cards on this page to save.");
+          return { added: 0, updated: 0, total: 0, missingMedia: 0 };
+        }
+
+        writeDatasets(localDatasets);
+        const cardLabel = total === 1 ? "card" : "cards";
+        if (missingMedia > 0) {
+          get().toast(
+            `Saved ${total} ${cardLabel} to browser storage (${missingMedia} media file${missingMedia === 1 ? "" : "s"} unavailable offline).`,
+          );
+        } else if (added > 0 && updated > 0) {
+          get().toast(`Saved ${total} ${cardLabel} to browser storage (${added} added, ${updated} updated).`);
+        } else if (added > 0) {
+          get().toast(`Saved ${added} ${added === 1 ? "card" : "cards"} to browser storage.`);
+        } else {
+          get().toast(`Updated ${updated} saved ${updated === 1 ? "card" : "cards"} in browser storage.`);
+        }
+        return { added, updated, total, missingMedia };
+      } catch (reason) {
+        const message =
+          reason instanceof Error && reason.name === "QuotaExceededError"
+            ? "Browser storage is full. Could not save cards locally."
+            : "Could not save cards to browser storage.";
+        get().toast(message, true);
+        return { added: 0, updated: 0, total: 0, missingMedia: 0 };
+      } finally {
+        set({ savingToLocal: false });
       }
     },
     setScreen: (screen) => {
@@ -1440,4 +1577,8 @@ export const useVault = create<State>((set, get) => {
 
 export function allCards(datasets: Dataset[]) {
   return datasets.flatMap((page) => page.items);
+}
+
+export function visibleVaultCards(datasets: Dataset[], favoritesOnly: boolean) {
+  return allCards(datasets).filter((item) => (favoritesOnly ? !!item.favorited : !item.favorited));
 }

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { getBlob, isImageOrMp4, isVideoMime, videoPosterBlob } from "@/lib/vault/db";
-import { allCards, useVault } from "@/lib/vault/store";
+import { allCards, useVault, visibleVaultCards } from "@/lib/vault/store";
 import { cardDepthHandlers } from "@/lib/vault/use-card-depth";
 import type { VaultItem } from "@/lib/vault/types";
-import { ArrowLeft, Check, ChevronRight, Cloud, Copy, Film, Image as ImageIcon, ImagePlus, Layers, Link2, Maximize2, Minimize2, Star, Trash2, Upload, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, Cloud, Copy, Download, Film, Image as ImageIcon, ImagePlus, Layers, Link2, Maximize2, Minimize2, Star, Trash2, Upload, X } from "lucide-react";
 import { CloudAccountMenuSection, CloudAvatar } from "./cloud-account-menu";
 import { ErrorBoundary } from "./error-boundary";
 import { PresetDetailView } from "./preset-detail-view";
@@ -309,7 +309,7 @@ function VaultGrid({ favoritesOnly = false }: { favoritesOnly?: boolean }) {
   const toggleSelected = useVault((s) => s.toggleSelected);
   const setScreen = useVault((s) => s.setScreen);
   const [creating, setCreating] = useState(false);
-  const cards = allCards(datasets).filter((item) => (favoritesOnly ? !!item.favorited : !item.favorited));
+  const cards = visibleVaultCards(datasets, favoritesOnly);
   const depthHandlers = cardDepthHandlers({ maxTilt: grid ? 6 : 2.2, parallax: grid ? 5 : 2 });
   const newCardDepth = cardDepthHandlers({ maxTilt: grid ? 5 : 2, parallax: 0 });
 
@@ -407,10 +407,14 @@ function VaultDock({ favoritesActive = false }: { favoritesActive?: boolean }) {
   const toggleGrid = useVault((s) => s.toggleLayout);
   const grid = useVault((s) => !!s.layouts.library);
   const cloudUser = useVault((s) => s.cloudUser);
+  const datasets = useVault((s) => s.datasets);
+  const savingToLocal = useVault((s) => s.savingToLocal);
+  const transferCardsToLocal = useVault((s) => s.transferCardsToLocal);
   const [importing, setImporting] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [menu, setMenu] = useState(false);
   const closeMenu = () => setMenu(false);
+  const presentedCards = visibleVaultCards(datasets, favoritesActive);
 
   return (
     <footer className="dock">
@@ -485,6 +489,24 @@ function VaultDock({ favoritesActive = false }: { favoritesActive?: boolean }) {
               <Star className={`size-3.5${favoritesActive ? " fill-current" : ""}`} />
               <span>Favorites</span>
             </button>
+            {cloudUser ? (
+              <button
+                type="button"
+                disabled={savingToLocal || presentedCards.length === 0}
+                onClick={() => void transferCardsToLocal(presentedCards.map((item) => item.id))}
+                title={
+                  favoritesActive
+                    ? "Save all visible favorite cards to this browser"
+                    : "Save all visible Prompt Vault cards to this browser"
+                }
+                aria-label="Save visible cards to browser storage"
+                className="btn disabled:opacity-45"
+              >
+                <Download className="size-3.5 shrink-0" />
+                <span className="hidden sm:inline">{savingToLocal ? "Saving…" : "Save to browser"}</span>
+                <span className="sm:hidden">{savingToLocal ? "Saving…" : "Save"}</span>
+              </button>
+            ) : null}
             <button type="button" className={`btn${menu ? " btn-on" : ""}`} aria-expanded={menu} onClick={() => setMenu((open) => !open)}>
               {cloudUser ? (
                 <CloudAvatar photoURL={cloudUser.photoURL} name={cloudUser.displayName || cloudUser.email} size="xs" />
