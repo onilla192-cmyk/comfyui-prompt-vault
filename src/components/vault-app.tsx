@@ -4,7 +4,7 @@ import { getBlob, isImageOrMp4, isVideoMime, videoPosterBlob } from "@/lib/vault
 import { allCards, useVault, visibleVaultCards } from "@/lib/vault/store";
 import { cardDepthHandlers } from "@/lib/vault/use-card-depth";
 import type { VaultItem } from "@/lib/vault/types";
-import { ArrowLeft, Check, ChevronRight, Cloud, Copy, Download, Film, Image as ImageIcon, ImagePlus, Layers, Link2, Maximize2, Minimize2, Star, Trash2, Upload, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, Cloud, Copy, Download, Film, Image as ImageIcon, ImagePlus, Layers, Link2, Maximize2, Menu, Minimize2, Star, Trash2, Upload, X } from "lucide-react";
 import { CloudAccountMenuSection, CloudAvatar } from "./cloud-account-menu";
 import { ErrorBoundary } from "./error-boundary";
 import { IndexedDbViewerDialog } from "./indexeddb-viewer";
@@ -26,7 +26,7 @@ export function VaultApp() {
     <ErrorBoundary>
       <div
         className={`fixed inset-0 flex flex-col overflow-hidden text-fg ${
-          screen.name === "vault" || screen.name === "favorites" ? "bg-[#111113]" : "bg-bg"
+          screen.name === "vault" || screen.name === "favorites" || screen.name === "blank" ? "bg-[#111113]" : "bg-bg"
         }`}
       >
         <div
@@ -36,13 +36,13 @@ export function VaultApp() {
         >
           {screen.name === "card" ? <CardDetail id={screen.id} /> : null}
           {screen.name === "preset" ? <PresetDetailView id={screen.id} /> : null}
-          {screen.name === "vault" || screen.name === "favorites" || screen.name === "presets" ? <Library /> : null}
+          {screen.name === "vault" || screen.name === "favorites" || screen.name === "blank" || screen.name === "presets" ? <Library /> : null}
         </div>
         {notice ? (
           <p
             role="status"
             className={`fixed left-1/2 z-50 w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 rounded-2xl border border-line px-4 py-3 text-sm ${
-              screen.name === "preset" || screen.name === "presets" || screen.name === "card" || screen.name === "favorites"
+              screen.name === "preset" || screen.name === "presets" || screen.name === "card" || screen.name === "favorites" || screen.name === "blank"
                 ? "bottom-20 lg:bottom-5"
                 : "bottom-5"
             } ${notice.error ? "bg-danger text-paper" : "bg-paper text-ink"}`}
@@ -71,7 +71,7 @@ function SyncProgressBanner() {
       ? Math.min(100, Math.round((syncProgress.completed / syncProgress.total) * 100))
       : 0;
   const hasFooter =
-    screen.name === "preset" || screen.name === "presets" || screen.name === "card" || screen.name === "favorites";
+    screen.name === "preset" || screen.name === "presets" || screen.name === "card" || screen.name === "favorites" || screen.name === "blank";
   const bottomClass = notice
     ? hasFooter
       ? "bottom-36 lg:bottom-5"
@@ -255,7 +255,27 @@ function Library() {
   const setScreen = useVault((s) => s.setScreen);
   const folderId = useVault((s) => s.folderId);
   const setFolderId = useVault((s) => s.setFolderId);
-  const mode = screen.name === "presets" ? "presets" : screen.name === "favorites" ? "favorites" : "vault";
+  const [slideDir, setSlideDir] = useState<"prev" | "next" | null>(null);
+  const mode: "presets" | "favorites" | "blank" | "vault" =
+    screen.name === "presets"
+      ? "presets"
+      : screen.name === "favorites"
+        ? "favorites"
+        : screen.name === "blank"
+          ? "blank"
+          : "vault";
+
+  function navigateCarousel(direction: "prev" | "next") {
+    if (direction === "prev") {
+      if (mode === "vault") return;
+      setSlideDir("prev");
+      setScreen({ name: "vault" });
+      return;
+    }
+    if (mode === "blank") return;
+    setSlideDir("next");
+    setScreen({ name: "blank" });
+  }
 
   return (
     <div
@@ -281,9 +301,28 @@ function Library() {
       {mode === "presets" ? (
         <PresetsWorkspace folderId={folderId} setFolderId={setFolderId} />
       ) : (
-        <VaultGrid favoritesOnly={mode === "favorites"} />
+        <div
+          key={mode}
+          className={`flex min-h-full flex-1 flex-col ${
+            slideDir === "next" ? "carousel-slide-next" : slideDir === "prev" ? "carousel-slide-prev" : ""
+          }`}
+        >
+          {mode === "blank" ? (
+            <section aria-label="Blank page" className="min-h-full w-full flex-1" />
+          ) : (
+            <VaultGrid favoritesOnly={mode === "favorites"} />
+          )}
+        </div>
       )}
-      {mode === "presets" ? null : <VaultDock favoritesActive={mode === "favorites"} />}
+      {mode === "presets" ? null : (
+        <VaultDock
+          activeMode={mode}
+          canPrev={mode !== "vault"}
+          canNext={mode !== "blank"}
+          onPrev={() => navigateCarousel("prev")}
+          onNext={() => navigateCarousel("next")}
+        />
+      )}
     </div>
   );
 }
@@ -447,7 +486,20 @@ function Thumb({ item }: { item: VaultItem }) {
   );
 }
 
-function VaultDock({ favoritesActive = false }: { favoritesActive?: boolean }) {
+function VaultDock({
+  activeMode,
+  canPrev,
+  canNext,
+  onPrev,
+  onNext,
+}: {
+  activeMode: "vault" | "favorites" | "blank";
+  canPrev: boolean;
+  canNext: boolean;
+  onPrev: () => void;
+  onNext: () => void;
+}) {
+  const favoritesActive = activeMode === "favorites";
   const setScreen = useVault((s) => s.setScreen);
   const toggleSelect = useVault((s) => s.toggleSelect);
   const selectMode = useVault((s) => s.selectMode);
@@ -475,19 +527,19 @@ function VaultDock({ favoritesActive = false }: { favoritesActive?: boolean }) {
         menu={
           <>
             <p className="menu-label">Navigate</p>
-            <div className="grid grid-cols-2 gap-1 px-1.5 pt-1 pb-1.5" role="tablist">
+            <div className="grid grid-cols-2 gap-1 px-1.5 pt-1 pb-1" role="tablist">
               <button
                 type="button"
                 role="tab"
-                aria-selected={!favoritesActive}
+                aria-selected={activeMode === "vault"}
                 onClick={() => {
                   closeMenu();
-                  if (favoritesActive) setScreen({ name: "vault" });
+                  if (activeMode !== "vault") setScreen({ name: "vault" });
                 }}
                 className={`h-9 rounded-[10px] border text-[13px] font-semibold transition-colors ${
-                  favoritesActive
-                    ? "border-transparent text-[#98989f] hover:bg-white/[0.06] hover:text-[#f5f5f7]"
-                    : "border-[#0a84ff]/45 bg-[#0a84ff]/16 text-white"
+                  activeMode === "vault"
+                    ? "border-[#0a84ff]/45 bg-[#0a84ff]/16 text-white"
+                    : "border-transparent text-[#98989f] hover:bg-white/[0.06] hover:text-[#f5f5f7]"
                 }`}
               >
                 Library
@@ -505,8 +557,39 @@ function VaultDock({ favoritesActive = false }: { favoritesActive?: boolean }) {
                 Presets
               </button>
             </div>
+            <button
+              type="button"
+              role="menuitem"
+              aria-pressed={favoritesActive}
+              onClick={() => {
+                closeMenu();
+                setScreen({ name: favoritesActive ? "vault" : "favorites" });
+              }}
+              className={`menu-item${favoritesActive ? " on" : ""}`}
+            >
+              <span className="inline-flex items-center gap-2">
+                <Star className={`size-3.5 shrink-0${favoritesActive ? " fill-current" : ""}`} />
+                <span>Favorites</span>
+              </span>
+            </button>
             <div className="mx-1.5 my-1 h-px bg-white/[0.08]" />
             <CloudAccountMenuSection compact onActionDone={closeMenu} />
+            {cloudUser && activeMode !== "blank" ? (
+              <div className="px-1.5 pt-1.5">
+                <button
+                  type="button"
+                  disabled={savingToLocal || presentedCards.length === 0}
+                  onClick={() => {
+                    closeMenu();
+                    void transferCardsToLocal(presentedCards.map((item) => item.id));
+                  }}
+                  className="flex min-h-[36px] w-full items-center justify-center gap-2 rounded-xl border border-white/[0.12] bg-white/[0.05] px-2.5 text-xs font-semibold text-[#e5e5ea] transition-colors hover:bg-white/[0.1] disabled:opacity-45"
+                >
+                  <Download className="size-3.5 shrink-0 text-[#409cff]" />
+                  <span>{savingToLocal ? "Saving…" : "Save to browser"}</span>
+                </button>
+              </div>
+            ) : null}
             <div className="mx-1.5 my-1 h-px bg-white/[0.08]" />
             <p className="menu-label">Library</p>
             <button type="button" className="menu-item" onClick={() => { closeMenu(); setImporting(true); }}>Import</button>
@@ -544,36 +627,32 @@ function VaultDock({ favoritesActive = false }: { favoritesActive?: boolean }) {
           <>
             <button
               type="button"
-              aria-pressed={favoritesActive}
-              onClick={() => setScreen({ name: favoritesActive ? "vault" : "favorites" })}
-              className={`btn${favoritesActive ? " btn-on" : ""}`}
+              disabled={!canPrev}
+              onClick={onPrev}
+              aria-label="Previous page"
+              title="Previous page"
+              className="btn w-11 justify-center justify-self-start px-0! disabled:opacity-35 disabled:hover:border-white/[0.13] disabled:hover:bg-[#2c2c2e]"
             >
-              <Star className={`size-3.5${favoritesActive ? " fill-current" : ""}`} />
-              <span>Favorites</span>
+              <ChevronLeft className="size-4.5 shrink-0" />
             </button>
-            {cloudUser ? (
-              <button
-                type="button"
-                disabled={savingToLocal || presentedCards.length === 0}
-                onClick={() => void transferCardsToLocal(presentedCards.map((item) => item.id))}
-                title={
-                  favoritesActive
-                    ? "Save all visible favorite cards to this browser"
-                    : "Save all visible Prompt Vault cards to this browser"
-                }
-                aria-label="Save visible cards to browser storage"
-                className="btn disabled:opacity-45"
-              >
-                <Download className="size-3.5 shrink-0" />
-                <span className="hidden sm:inline">{savingToLocal ? "Saving…" : "Save to browser"}</span>
-                <span className="sm:hidden">{savingToLocal ? "Saving…" : "Save"}</span>
-              </button>
-            ) : null}
-            <button type="button" className={`btn${menu ? " btn-on" : ""}`} aria-expanded={menu} onClick={() => setMenu((open) => !open)}>
-              {cloudUser ? (
-                <CloudAvatar photoURL={cloudUser.photoURL} name={cloudUser.displayName || cloudUser.email} size="xs" />
-              ) : null}
-              <span>Options</span>
+            <button
+              type="button"
+              aria-label="Menu"
+              aria-expanded={menu}
+              onClick={() => setMenu((open) => !open)}
+              className={`btn w-12 justify-center justify-self-center px-0!${menu ? " btn-on" : ""}`}
+            >
+              <Menu className="size-4.5 shrink-0" />
+            </button>
+            <button
+              type="button"
+              disabled={!canNext}
+              onClick={onNext}
+              aria-label="Next page"
+              title="Next page"
+              className="btn w-11 justify-center justify-self-end px-0! disabled:opacity-35 disabled:hover:border-white/[0.13] disabled:hover:bg-[#2c2c2e]"
+            >
+              <ChevronRight className="size-4.5 shrink-0" />
             </button>
           </>
         }

@@ -59,6 +59,7 @@ export type Folder = {
 export type Screen =
   | { name: "vault" }
   | { name: "favorites" }
+  | { name: "blank" }
   | { name: "presets" }
   | { name: "card"; id: string }
   | { name: "preset"; id: string };
