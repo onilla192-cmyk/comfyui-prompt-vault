@@ -2114,7 +2114,7 @@ function PresetGridCard({
             onOpen();
           }
         }}
-        className="relative aspect-square w-full cursor-pointer overflow-hidden bg-[#151517] text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0a84ff] sm:aspect-[4/3]"
+        className="preset-card-media relative aspect-square w-full cursor-pointer overflow-hidden bg-[#151517] text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0a84ff] sm:aspect-[4/3]"
       >
         {shot ? (
           <CulledImage
@@ -2126,7 +2126,7 @@ function PresetGridCard({
           />
         ) : (
           <div className="flex h-full w-full flex-col justify-between bg-[#171719] p-3 sm:p-4">
-            <p className="line-clamp-4 font-mono text-[11.5px] leading-relaxed text-[#a1a1aa] sm:line-clamp-5 sm:text-[12px]">
+            <p className="preset-card-empty-text line-clamp-4 font-mono text-[11.5px] leading-relaxed text-[#a1a1aa] sm:line-clamp-5 sm:text-[12px]">
               {preset.prompt || "Empty prompt"}
             </p>
             <div className="flex items-center gap-1.5 text-[11px] text-[#6e6e73]">
@@ -2209,13 +2209,13 @@ function PresetGridCard({
       </div>
 
       {/* Card Body */}
-      <div className="flex flex-1 flex-col justify-between gap-2 border-t border-white/[0.08] p-2.5 sm:p-3.5">
+      <div className="preset-card-body flex flex-1 flex-col justify-between gap-2 border-t border-white/[0.08] p-2.5 sm:p-3.5">
         <div className="min-w-0">
           <div className="flex items-start justify-between gap-1.5">
             <button
               type="button"
               onClick={onOpen}
-              className="min-w-0 flex-1 text-left text-[13.5px] leading-snug font-semibold text-[#f5f5f7] hover:text-[#409cff] sm:text-[15px]"
+              className="preset-card-title min-w-0 flex-1 text-left text-[13.5px] leading-snug font-semibold text-[#f5f5f7] hover:text-[#409cff] sm:text-[15px]"
             >
               <span className="line-clamp-2 sm:line-clamp-1">{preset.title}</span>
             </button>
@@ -2245,7 +2245,7 @@ function PresetGridCard({
           </div>
 
           {shot ? (
-            <p className="mt-1 hidden line-clamp-2 text-[12.5px] leading-relaxed text-[#98989f] sm:block">
+            <p className="preset-card-excerpt mt-1 hidden line-clamp-2 text-[12.5px] leading-relaxed text-[#98989f] sm:block">
               {preset.prompt}
             </p>
           ) : null}
@@ -2253,7 +2253,7 @@ function PresetGridCard({
 
         {/* Mobile Touch Action Row (< lg) — Always visible, no hover needed */}
         {!selectMode ? (
-          <div className="flex items-center justify-between gap-1 border-t border-white/[0.06] pt-2 lg:hidden">
+          <div className="preset-card-mobile-bar flex items-center justify-between gap-1 border-t border-white/[0.06] pt-2 lg:hidden">
             <button
               type="button"
               onClick={onCopy}
@@ -2292,16 +2292,16 @@ function PresetGridCard({
         ) : null}
 
         {/* Desktop Clean Unboxed Metadata Footer */}
-        <div className="hidden flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] tabular-nums text-[#7c7c82] lg:flex">
+        <div className="preset-card-meta hidden flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] tabular-nums text-[#7c7c82] lg:flex">
           {folderName ? (
             <>
-              <span className="max-w-[110px] truncate text-[#a1a1aa]">{folderName}</span>
+              <span className="preset-card-meta-primary max-w-[110px] truncate text-[#a1a1aa]">{folderName}</span>
               <span aria-hidden="true">·</span>
             </>
           ) : null}
           {tagSummary ? (
             <>
-              <span className="max-w-[140px] truncate text-[#a1a1aa]">
+              <span className="preset-card-meta-primary max-w-[140px] truncate text-[#a1a1aa]">
                 {tagSummary}
                 {extraTagCount > 0 ? ` +${extraTagCount}` : ""}
               </span>

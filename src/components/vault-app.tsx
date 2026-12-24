@@ -10,10 +10,12 @@ import {
 } from "@/lib/vault/media-culling";
 import { isVaultExportPayload, normalizeVaultExportPayload, summarizeVaultExportPayload } from "@/lib/vault/backup-format";
 import { useLibraryFolderCardIds } from "@/lib/vault/library-folder-refs";
+import { getCardThemeDefinition, getThemePalette, useCardThemeState } from "@/lib/vault/card-theme";
 import { allCards, useVault, visibleVaultCards } from "@/lib/vault/store";
 import { cardDepthHandlers } from "@/lib/vault/use-card-depth";
 import type { VaultItem } from "@/lib/vault/types";
 import { ArrowLeft, Check, ChevronLeft, ChevronRight, Copy, Film, Image as ImageIcon, ImagePlus, Layers, Link2, Maximize2, Menu, Minimize2, Star, Trash2, Upload, X } from "lucide-react";
+import { CardThemesPage } from "./card-themes-page";
 import { ErrorBoundary } from "./error-boundary";
 import { GoogleDriveBackupDialog, GoogleDriveDrawerSection, type DriveDialogTab } from "./google-drive-section";
 import { IndexedDbViewerDialog } from "./indexeddb-viewer";
@@ -24,6 +26,7 @@ import { PresetDetailView } from "./preset-detail-view";
 import { PresetsWorkspace } from "./presets-workspace";
 
 export function VaultApp() {
+  useCardThemeState();
   const boot = useVault((state) => state.boot);
   const notice = useVault((state) => state.notice);
   const screen = useVault((state) => state.screen);
@@ -86,7 +89,7 @@ export function VaultApp() {
         {notice ? (
           <p
             role="status"
-            className={`fixed left-1/2 z-50 w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 rounded-2xl border border-line px-4 py-3 text-sm ${
+            className={`fixed left-1/2 z-[60] w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 rounded-2xl border border-line px-4 py-3 text-sm ${
               screen.name === "preset" || screen.name === "presets" || screen.name === "card" || screen.name === "favorites" || screen.name === "blank"
                 ? "bottom-20 lg:bottom-5"
                 : "bottom-5"
@@ -266,7 +269,7 @@ function Thumb({ item }: { item: VaultItem }) {
           </span>
         ) : null}
       </span>
-      <span className="min-w-0 text-left">
+      <span className="card-caption min-w-0 text-left">
         <strong className="block">{item.name || "Untitled"}</strong>
       </span>
     </>
@@ -297,11 +300,13 @@ function VaultDock({
   const clearLibrary = useVault((s) => s.clearLibrary);
   const toggleGrid = useVault((s) => s.toggleLayout);
   const grid = useVault((s) => !!s.layouts.library);
+  const { theme: cardTheme, colors: cardThemeColors } = useCardThemeState();
   const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState<{ folderId: string | null } | null>(null);
   const [driveDialog, setDriveDialog] = useState<{ tab: DriveDialogTab; folderId: string | null } | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [storageViewerOpen, setStorageViewerOpen] = useState(false);
+  const [themesOpen, setThemesOpen] = useState(false);
   const [menu, setMenu] = useState(false);
   const [openFolderId, setOpenFolderId] = useState<string | null>(() =>
     activeMode === "blank" ? getActiveLibraryFolderId() : null,
@@ -483,6 +488,19 @@ function VaultDock({
                     type="button"
                     onClick={() => {
                       closeMenu();
+                      setThemesOpen(true);
+                    }}
+                    className="col-span-2 flex min-h-[40px] items-center justify-between rounded-xl border border-white/[0.08] bg-[#262629] px-3.5 text-[13px] font-medium text-[#f5f5f7] transition-colors hover:bg-[#303034]"
+                  >
+                    <span>Card Themes</span>
+                    <span className="truncate pl-3 text-[12px] font-normal text-[#98989f]">
+                      {getCardThemeDefinition(cardTheme).name} · {getThemePalette(cardTheme, cardThemeColors[cardTheme]).name}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeMenu();
                       setStorageViewerOpen(true);
                     }}
                     className="col-span-2 flex min-h-[40px] items-center justify-center rounded-xl border border-white/[0.08] bg-[#262629] px-3 text-[13px] font-medium text-[#f5f5f7] transition-colors hover:bg-[#303034]"
@@ -559,6 +577,7 @@ function VaultDock({
             onClose={() => setDriveDialog(null)}
           />
         ) : null}
+        {themesOpen ? <CardThemesPage onClose={() => setThemesOpen(false)} /> : null}
         {storageViewerOpen ? <IndexedDbViewerDialog onClose={() => setStorageViewerOpen(false)} /> : null}
         {confirmClear ? (
           <Confirm

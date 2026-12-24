@@ -588,3 +588,817 @@ body { min-width:320px; }
     animation-duration: 0.01ms !important;
   }
 }
+
+/* ==========================================================================
+   Global Card Themes (Token-Driven Colorways)
+   When default + Graphite is active, data-card-theme is removed so the exact
+   original Studio Glass styles remain 100% untouched.
+   .thumb keeps aspect-ratio: 1 and contain: layout paint across all themes.
+   ========================================================================== */
+
+/* Shared light-surface readability overrides for PresetCard controls */
+:root[data-card-color-mode="light"] .preset-depth-card .preset-card-empty-text {
+  color: var(--ct-muted);
+}
+:root[data-card-color-mode="light"] .preset-depth-card .preset-card-title:hover {
+  color: #0a5dc2;
+}
+:root[data-card-color-mode="light"] .preset-depth-card .preset-card-excerpt {
+  color: var(--ct-muted);
+}
+:root[data-card-color-mode="light"] .preset-depth-card .preset-card-meta {
+  color: var(--ct-meta);
+}
+:root[data-card-color-mode="light"] .preset-depth-card .preset-card-meta-primary {
+  color: var(--ct-fg);
+}
+:root[data-card-color-mode="light"] .preset-depth-card .preset-card-mobile-bar {
+  border-top-color: var(--ct-rule);
+}
+:root[data-card-color-mode="light"] .preset-depth-card .preset-card-mobile-bar button:first-child {
+  border-color: var(--ct-border);
+  background: rgba(24, 22, 20, 0.08);
+  color: var(--ct-fg);
+}
+:root[data-card-color-mode="light"] .preset-depth-card .preset-card-mobile-bar button:not(:first-child) {
+  color: var(--ct-muted);
+}
+
+/* 0. Studio Glass — alternate colorways (Midnight, Pine, Cocoa, Plum, Chalk) */
+:root[data-card-theme="default"] .board.is-grid .row {
+  border-color: var(--ct-border);
+  background: var(--ct-surface);
+}
+:root[data-card-theme="default"] .board.is-grid .row:hover {
+  border-color: var(--ct-border-hover);
+  background: var(--ct-surface-hover);
+}
+:root[data-card-theme="default"] .board.is-grid .row .thumb,
+:root[data-card-theme="default"] .row:not(.board.is-grid .row) .thumb {
+  background: var(--ct-thumb-bg);
+}
+:root[data-card-theme="default"] .board.is-grid .row strong,
+:root[data-card-theme="default"] .row strong {
+  color: var(--ct-fg);
+}
+:root[data-card-theme="default"] .board.is-grid .row.is-from-preset {
+  border-color: rgba(10, 132, 255, 0.48);
+  background: var(--ct-surface);
+  box-shadow:
+    inset 0 0 0 1px rgba(10, 132, 255, 0.45),
+    0 2px 8px rgba(10, 132, 255, 0.16);
+}
+:root[data-card-theme="default"] .board.is-grid .row.bg-surface {
+  box-shadow: inset 0 0 0 2px rgba(10, 132, 255, 0.88);
+}
+:root[data-card-theme="default"] .row:not(.board.is-grid .row) {
+  border-bottom-color: var(--ct-rule);
+}
+:root[data-card-theme="default"][data-card-color-mode="light"] .row:not(.board.is-grid .row) {
+  background: var(--ct-surface);
+  border-radius: 0.75rem;
+  border-bottom: 0;
+  margin-bottom: 0.45rem;
+  padding: 0.55rem 0.9rem 0.55rem 0.55rem;
+}
+:root[data-card-theme="default"][data-card-color-mode="light"] .row:not(.board.is-grid .row):hover {
+  background: var(--ct-surface-hover);
+}
+:root[data-card-theme="default"] .preset-depth-card {
+  border-color: var(--ct-border);
+  background: var(--ct-surface);
+}
+:root[data-card-theme="default"] .preset-depth-card .preset-card-body {
+  border-top-color: var(--ct-rule);
+}
+:root[data-card-theme="default"] .preset-depth-card .preset-card-title {
+  color: var(--ct-fg);
+}
+:root[data-card-theme="default"] .preset-depth-card .preset-card-excerpt {
+  color: var(--ct-muted);
+}
+:root[data-card-theme="default"] .preset-depth-card .preset-card-meta {
+  color: var(--ct-meta);
+}
+
+/* 1. Cinema Poster — full-bleed poster frame with tinted bottom title scrim */
+:root[data-card-theme="cinema"] .board.is-grid .row {
+  position: relative;
+  overflow: hidden;
+  padding: 0;
+  gap: 0;
+  border: 0;
+  border-radius: 0.72rem;
+  background: var(--ct-thumb-bg);
+  box-shadow:
+    inset 0 0 0 1px var(--ct-border),
+    0 10px 24px -10px rgba(0, 0, 0, 0.74);
+}
+:root[data-card-theme="cinema"] .board.is-grid .row .thumb {
+  border-radius: 0;
+  background: var(--ct-thumb-bg);
+}
+:root[data-card-theme="cinema"] .board.is-grid .row .card-caption {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 2;
+  padding: 3rem 0.75rem 0.72rem;
+  background: linear-gradient(
+    to top,
+    var(--ct-scrim-strong) 0%,
+    var(--ct-scrim-mid) 48%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+:root[data-card-theme="cinema"] .board.is-grid .row strong {
+  color: var(--ct-fg);
+  font-size: 0.98rem;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.72);
+}
+:root[data-card-theme="cinema"] .board.is-grid .row.is-from-preset {
+  background: var(--ct-thumb-bg);
+  box-shadow:
+    inset 0 0 0 1.5px rgba(10, 132, 255, 0.68),
+    0 10px 24px -10px rgba(0, 0, 0, 0.74);
+}
+:root[data-card-theme="cinema"] .board.is-grid .row.bg-surface {
+  box-shadow: inset 0 0 0 2px rgba(10, 132, 255, 0.92);
+}
+:root[data-card-theme="cinema"] .row:not(.board.is-grid .row) {
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  gap: 0 1rem;
+  padding: 0 1rem 0 0;
+  margin-bottom: 0.55rem;
+  border-bottom: 0;
+  border-radius: 0.72rem;
+  overflow: hidden;
+  background: var(--ct-surface);
+  box-shadow: inset 0 0 0 1px var(--ct-border);
+}
+:root[data-card-theme="cinema"] .row:not(.board.is-grid .row):hover {
+  background: var(--ct-surface-hover);
+}
+:root[data-card-theme="cinema"] .row:not(.board.is-grid .row) .thumb {
+  border-radius: 0;
+  background: var(--ct-thumb-bg);
+}
+:root[data-card-theme="cinema"] .row:not(.board.is-grid .row) .card-caption {
+  padding-block: 0.65rem;
+}
+:root[data-card-theme="cinema"] .row:not(.board.is-grid .row) strong {
+  color: var(--ct-fg);
+}
+:root[data-card-theme="cinema"] .row:not(.board.is-grid .row).is-from-preset {
+  background: var(--ct-surface);
+  box-shadow: inset 0 0 0 1.5px rgba(10, 132, 255, 0.58);
+}
+:root[data-card-theme="cinema"] .row.is-select-list:not(.board.is-grid .row) {
+  padding-right: 3rem;
+}
+:root[data-card-theme="cinema"] .preset-depth-card {
+  border-radius: 0.75rem;
+  border-color: var(--ct-border);
+  background: var(--ct-thumb-bg);
+  box-shadow: 0 12px 28px -12px rgba(0, 0, 0, 0.78);
+}
+:root[data-card-theme="cinema"] .preset-depth-card .preset-card-body {
+  border-top: 0;
+  background: linear-gradient(180deg, var(--ct-surface) 0%, var(--ct-thumb-bg) 100%);
+}
+:root[data-card-theme="cinema"] .preset-depth-card .preset-card-title {
+  color: var(--ct-fg);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+:root[data-card-theme="cinema"] .preset-depth-card .preset-card-excerpt {
+  color: var(--ct-muted);
+}
+:root[data-card-theme="cinema"] .preset-depth-card .preset-card-meta {
+  color: var(--ct-meta);
+}
+
+/* 2. Contact Sheet — archival matte photo stock with generous lower border */
+:root[data-card-theme="polaroid"] .board.is-grid .row {
+  border-radius: 0.28rem;
+  border: 1px solid var(--ct-border);
+  background: var(--ct-surface);
+  padding: 0.45rem 0.45rem 1.05rem;
+  gap: 0.62rem;
+  box-shadow:
+    0 12px 26px -14px rgba(0, 0, 0, 0.8),
+    0 2px 6px rgba(0, 0, 0, 0.34);
+}
+:root[data-card-theme="polaroid"] .board.is-grid .row:hover {
+  background: var(--ct-surface-hover);
+  border-color: var(--ct-border-hover);
+}
+:root[data-card-theme="polaroid"] .board.is-grid .row .thumb {
+  border-radius: 0.14rem;
+  background: var(--ct-thumb-bg);
+}
+:root[data-card-theme="polaroid"] .board.is-grid .row strong,
+:root[data-card-theme="polaroid"] .row strong {
+  color: var(--ct-fg);
+  font-weight: 640;
+  letter-spacing: -0.015em;
+}
+:root[data-card-theme="polaroid"] .board.is-grid .row .card-caption {
+  padding-inline: 0.15rem;
+}
+:root[data-card-theme="polaroid"] .board.is-grid .row.is-from-preset {
+  background: var(--ct-surface);
+  border-color: rgba(44, 110, 181, 0.72);
+  box-shadow:
+    inset 0 0 0 1px rgba(44, 110, 181, 0.4),
+    0 12px 26px -14px rgba(0, 0, 0, 0.78);
+}
+:root[data-card-theme="polaroid"] .board.is-grid .row.bg-surface {
+  border-color: #0a84ff;
+  box-shadow: inset 0 0 0 2px rgba(10, 132, 255, 0.9);
+}
+:root[data-card-theme="polaroid"] .row:not(.board.is-grid .row) {
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  gap: 0.9rem 1rem;
+  margin-bottom: 0.55rem;
+  padding: 0.48rem 0.95rem 0.48rem 0.48rem;
+  border-radius: 0.28rem;
+  border-bottom: 0;
+  background: var(--ct-surface);
+  box-shadow: 0 8px 20px -12px rgba(0, 0, 0, 0.65);
+}
+:root[data-card-theme="polaroid"] .row:not(.board.is-grid .row):hover {
+  background: var(--ct-surface-hover);
+}
+:root[data-card-theme="polaroid"] .row:not(.board.is-grid .row) .thumb {
+  border-radius: 0.14rem;
+  background: var(--ct-thumb-bg);
+}
+:root[data-card-theme="polaroid"] .row:not(.board.is-grid .row).is-from-preset {
+  background: var(--ct-surface);
+  box-shadow:
+    inset 0 0 0 1.5px rgba(44, 110, 181, 0.65),
+    0 8px 20px -12px rgba(0, 0, 0, 0.6);
+}
+:root[data-card-theme="polaroid"] .row.is-select-list:not(.board.is-grid .row) {
+  padding-right: 3rem;
+}
+:root[data-card-theme="polaroid"] .card-depth::after {
+  background: radial-gradient(
+    260px circle at var(--gx) var(--gy),
+    rgba(255, 252, 244, 0.22),
+    transparent 65%
+  );
+}
+:root[data-card-theme="polaroid"] .preset-depth-card {
+  border-radius: 0.3rem;
+  border-color: var(--ct-border);
+  background: var(--ct-surface);
+  padding: 0.45rem 0.45rem 0.25rem;
+  box-shadow:
+    0 14px 28px -14px rgba(0, 0, 0, 0.8),
+    0 2px 6px rgba(0, 0, 0, 0.34);
+}
+:root[data-card-theme="polaroid"] .preset-depth-card .preset-card-media {
+  border-radius: 0.14rem;
+  background: var(--ct-thumb-bg);
+}
+:root[data-card-theme="polaroid"] .preset-depth-card .preset-card-body {
+  border-top: 0;
+  padding: 0.6rem 0.2rem 0.5rem;
+}
+:root[data-card-theme="polaroid"] .preset-depth-card .preset-card-title {
+  color: var(--ct-fg);
+}
+:root[data-card-theme="polaroid"] .preset-depth-card .preset-card-excerpt {
+  color: var(--ct-muted);
+}
+:root[data-card-theme="polaroid"] .preset-depth-card .preset-card-meta {
+  color: var(--ct-meta);
+}
+
+/* 3. Monograph Print — boxless zero-radius gallery plates with tinted hairline rule */
+:root[data-card-theme="editorial"] .board.is-grid {
+  gap: 1.25rem 0.9rem;
+}
+:root[data-card-theme="editorial"] .board.is-grid .row {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0 0 0.3rem;
+  gap: 0.55rem;
+  box-shadow: none;
+}
+:root[data-card-theme="editorial"] .board.is-grid .row:hover {
+  background: var(--ct-surface-hover);
+}
+:root[data-card-theme="editorial"] .board.is-grid .row .thumb {
+  border-radius: 0;
+  background: var(--ct-thumb-bg);
+}
+:root[data-card-theme="editorial"] .board.is-grid .row .card-caption {
+  border-top: 1px solid var(--ct-rule);
+  padding-top: 0.48rem;
+}
+:root[data-card-theme="editorial"] .board.is-grid .row:hover .card-caption {
+  border-top-color: var(--ct-border-hover);
+}
+:root[data-card-theme="editorial"] .board.is-grid .row strong,
+:root[data-card-theme="editorial"] .row strong {
+  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
+  font-weight: 400;
+  font-size: 1.03rem;
+  line-height: 1.24;
+  letter-spacing: -0.01em;
+  color: var(--ct-fg);
+}
+:root[data-card-theme="editorial"] .board.is-grid .row.is-from-preset {
+  background: transparent;
+  box-shadow: none;
+}
+:root[data-card-theme="editorial"] .board.is-grid .row.is-from-preset .card-caption {
+  border-top-color: rgba(64, 156, 255, 0.78);
+}
+:root[data-card-theme="editorial"] .board.is-grid .row.bg-surface {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px rgba(10, 132, 255, 0.9);
+}
+:root[data-card-theme="editorial"] .row:not(.board.is-grid .row) {
+  border-radius: 0;
+  border-bottom: 1px solid var(--ct-rule);
+  background: transparent;
+  padding: 0.85rem 0;
+  margin-bottom: 0;
+  box-shadow: none;
+}
+:root[data-card-theme="editorial"] .row:not(.board.is-grid .row):hover {
+  background: var(--ct-surface-hover);
+}
+:root[data-card-theme="editorial"] .row:not(.board.is-grid .row) .thumb {
+  border-radius: 0;
+  background: var(--ct-thumb-bg);
+}
+:root[data-card-theme="editorial"] .row:not(.board.is-grid .row).is-from-preset {
+  background: transparent;
+  border-bottom-color: rgba(64, 156, 255, 0.6);
+  box-shadow: none;
+}
+:root[data-card-theme="editorial"] .card-depth::after {
+  opacity: 0 !important;
+}
+:root[data-card-theme="editorial"] .preset-depth-card {
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+:root[data-card-theme="editorial"] .preset-depth-card[data-tilting="true"] {
+  border-color: transparent;
+  box-shadow: none;
+}
+:root[data-card-theme="editorial"] .preset-depth-card .preset-card-media {
+  border-radius: 0;
+  background: var(--ct-thumb-bg);
+}
+:root[data-card-theme="editorial"] .preset-depth-card .preset-card-body {
+  border-top: 1px solid var(--ct-rule);
+  padding: 0.65rem 0 0.35rem;
+}
+:root[data-card-theme="editorial"] .preset-depth-card .preset-card-title {
+  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
+  font-weight: 400;
+  font-size: 1.05rem;
+  color: var(--ct-fg);
+}
+:root[data-card-theme="editorial"] .preset-depth-card .preset-card-excerpt {
+  color: var(--ct-muted);
+}
+:root[data-card-theme="editorial"] .preset-depth-card .preset-card-meta {
+  color: var(--ct-meta);
+}
+:root[data-card-theme="editorial"] .preset-depth-card .preset-card-mobile-bar {
+  border-top-color: var(--ct-rule);
+}
+
+/* 4. Smoked Obsidian — deep matte hardware bezel with tracked uppercase label */
+:root[data-card-theme="obsidian"] .board.is-grid .row {
+  border-radius: 0.45rem;
+  border: 1px solid var(--ct-border);
+  background: var(--ct-surface);
+  padding: 0.38rem 0.38rem 0.72rem;
+  gap: 0.58rem;
+  box-shadow:
+    inset 0 1px 0 var(--ct-mat),
+    0 10px 22px -12px rgba(0, 0, 0, 0.9);
+}
+:root[data-card-theme="obsidian"] .board.is-grid .row:hover {
+  border-color: var(--ct-border-hover);
+  background: var(--ct-surface-hover);
+}
+:root[data-card-theme="obsidian"] .board.is-grid .row .thumb {
+  border-radius: 0.26rem;
+  background: var(--ct-thumb-bg);
+  box-shadow: inset 0 0 0 1px var(--ct-mat);
+}
+:root[data-card-theme="obsidian"] .board.is-grid .row .card-caption {
+  padding-inline: 0.2rem;
+}
+:root[data-card-theme="obsidian"] .board.is-grid .row strong,
+:root[data-card-theme="obsidian"] .row strong {
+  color: var(--ct-fg);
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  line-height: 1.3;
+}
+:root[data-card-theme="obsidian"] .board.is-grid .row.is-from-preset {
+  background: var(--ct-surface);
+  border-color: rgba(64, 156, 255, 0.58);
+  box-shadow:
+    inset 0 1px 0 rgba(120, 185, 255, 0.18),
+    0 10px 22px -12px rgba(0, 0, 0, 0.9);
+}
+:root[data-card-theme="obsidian"] .board.is-grid .row.bg-surface {
+  border-color: #0a84ff;
+  box-shadow: inset 0 0 0 2px rgba(10, 132, 255, 0.9);
+}
+:root[data-card-theme="obsidian"] .row:not(.board.is-grid .row) {
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  gap: 0.9rem 1rem;
+  margin-bottom: 0.45rem;
+  padding: 0.42rem 0.95rem 0.42rem 0.42rem;
+  border-radius: 0.45rem;
+  border: 1px solid var(--ct-border);
+  background: var(--ct-surface);
+  box-shadow: inset 0 1px 0 var(--ct-mat);
+}
+:root[data-card-theme="obsidian"] .row:not(.board.is-grid .row):hover {
+  border-color: var(--ct-border-hover);
+  background: var(--ct-surface-hover);
+}
+:root[data-card-theme="obsidian"] .row:not(.board.is-grid .row) .thumb {
+  border-radius: 0.26rem;
+  background: var(--ct-thumb-bg);
+}
+:root[data-card-theme="obsidian"] .row:not(.board.is-grid .row).is-from-preset {
+  background: var(--ct-surface);
+  border-color: rgba(64, 156, 255, 0.52);
+  box-shadow: inset 0 1px 0 rgba(120, 185, 255, 0.14);
+}
+:root[data-card-theme="obsidian"] .row.is-select-list:not(.board.is-grid .row) {
+  padding-right: 3rem;
+}
+:root[data-card-theme="obsidian"] .preset-depth-card {
+  border-radius: 0.5rem;
+  border-color: var(--ct-border);
+  background: var(--ct-surface);
+  padding: 0.35rem 0.35rem 0.2rem;
+  box-shadow:
+    inset 0 1px 0 var(--ct-mat),
+    0 12px 26px -14px rgba(0, 0, 0, 0.92);
+}
+:root[data-card-theme="obsidian"] .preset-depth-card .preset-card-media {
+  border-radius: 0.28rem;
+  background: var(--ct-thumb-bg);
+}
+:root[data-card-theme="obsidian"] .preset-depth-card .preset-card-body {
+  border-top: 0;
+  padding: 0.6rem 0.3rem 0.45rem;
+}
+:root[data-card-theme="obsidian"] .preset-depth-card .preset-card-title {
+  color: var(--ct-fg);
+  font-size: 0.82rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+:root[data-card-theme="obsidian"] .preset-depth-card .preset-card-excerpt {
+  color: var(--ct-muted);
+}
+:root[data-card-theme="obsidian"] .preset-depth-card .preset-card-meta {
+  color: var(--ct-meta);
+}
+
+/* 5. Linen Portfolio — woven bookcloth with framed museum mat and serif ink */
+:root[data-card-theme="linen"] .board.is-grid .row {
+  border-radius: 0.5rem;
+  border: 1px solid var(--ct-border);
+  background: var(--ct-surface);
+  padding: 0.6rem 0.6rem 0.85rem;
+  gap: 0.62rem;
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.25),
+    0 10px 24px -12px rgba(0, 0, 0, 0.72);
+}
+:root[data-card-theme="linen"] .board.is-grid .row:hover {
+  border-color: var(--ct-border-hover);
+  background: var(--ct-surface-hover);
+}
+:root[data-card-theme="linen"] .board.is-grid .row .thumb {
+  border-radius: 0.16rem;
+  background: var(--ct-thumb-bg);
+  box-shadow: 0 0 0 1px var(--ct-mat);
+}
+:root[data-card-theme="linen"] .board.is-grid .row .card-caption {
+  padding-inline: 0.08rem;
+}
+:root[data-card-theme="linen"] .board.is-grid .row strong,
+:root[data-card-theme="linen"] .row strong {
+  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
+  font-weight: 400;
+  font-size: 1rem;
+  line-height: 1.24;
+  color: var(--ct-fg);
+}
+:root[data-card-theme="linen"] .board.is-grid .row.is-from-preset {
+  background: var(--ct-surface);
+  border-color: rgba(130, 178, 232, 0.55);
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.22),
+    0 10px 24px -12px rgba(0, 0, 0, 0.72);
+}
+:root[data-card-theme="linen"] .board.is-grid .row.bg-surface {
+  border-color: #0a84ff;
+  box-shadow: inset 0 0 0 2px rgba(10, 132, 255, 0.9);
+}
+:root[data-card-theme="linen"] .row:not(.board.is-grid .row) {
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  gap: 0.9rem 1rem;
+  margin-bottom: 0.5rem;
+  padding: 0.55rem 0.95rem 0.55rem 0.55rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--ct-border);
+  background: var(--ct-surface);
+}
+:root[data-card-theme="linen"] .row:not(.board.is-grid .row):hover {
+  border-color: var(--ct-border-hover);
+  background: var(--ct-surface-hover);
+}
+:root[data-card-theme="linen"] .row:not(.board.is-grid .row) .thumb {
+  border-radius: 0.16rem;
+  background: var(--ct-thumb-bg);
+  box-shadow: 0 0 0 1px var(--ct-mat);
+}
+:root[data-card-theme="linen"] .row:not(.board.is-grid .row).is-from-preset {
+  background: var(--ct-surface);
+  border-color: rgba(130, 178, 232, 0.5);
+}
+:root[data-card-theme="linen"] .row.is-select-list:not(.board.is-grid .row) {
+  padding-right: 3rem;
+}
+:root[data-card-theme="linen"] .preset-depth-card {
+  border-radius: 0.55rem;
+  border-color: var(--ct-border);
+  background: var(--ct-surface);
+  padding: 0.5rem 0.5rem 0.25rem;
+}
+:root[data-card-theme="linen"] .preset-depth-card .preset-card-media {
+  border-radius: 0.18rem;
+  box-shadow: 0 0 0 1px var(--ct-mat);
+}
+:root[data-card-theme="linen"] .preset-depth-card .preset-card-body {
+  border-top: 0;
+  padding: 0.6rem 0.15rem 0.45rem;
+}
+:root[data-card-theme="linen"] .preset-depth-card .preset-card-title {
+  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
+  font-weight: 400;
+  font-size: 1.02rem;
+  color: var(--ct-fg);
+}
+:root[data-card-theme="linen"] .preset-depth-card .preset-card-excerpt {
+  color: var(--ct-muted);
+}
+:root[data-card-theme="linen"] .preset-depth-card .preset-card-meta {
+  color: var(--ct-meta);
+}
+:root[data-card-theme="linen"] .preset-depth-card .preset-card-meta-primary {
+  color: var(--ct-fg);
+}
+:root[data-card-theme="linen"] .preset-depth-card .preset-card-mobile-bar {
+  border-top-color: var(--ct-rule);
+}
+
+/* 6. Drafting Sheet — architectural index sheet with tinted hairlines and mono labels */
+:root[data-card-theme="blueprint"] .board.is-grid .row {
+  border-radius: 0.2rem;
+  border: 1px solid var(--ct-border);
+  background: var(--ct-surface);
+  padding: 0.42rem 0.42rem 0.7rem;
+  gap: 0.55rem;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+}
+:root[data-card-theme="blueprint"] .board.is-grid .row:hover {
+  border-color: var(--ct-border-hover);
+  background: var(--ct-surface-hover);
+}
+:root[data-card-theme="blueprint"] .board.is-grid .row .thumb {
+  border-radius: 0.1rem;
+  background: var(--ct-thumb-bg);
+  box-shadow: 0 0 0 1px var(--ct-mat);
+}
+:root[data-card-theme="blueprint"] .board.is-grid .row .card-caption {
+  border-top: 1px solid var(--ct-rule);
+  padding-top: 0.42rem;
+}
+:root[data-card-theme="blueprint"] .board.is-grid .row strong,
+:root[data-card-theme="blueprint"] .row strong {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  color: var(--ct-fg);
+}
+:root[data-card-theme="blueprint"] .board.is-grid .row.is-from-preset {
+  background: var(--ct-surface);
+  border-color: rgba(64, 156, 255, 0.78);
+  box-shadow: inset 0 0 0 1px rgba(64, 156, 255, 0.28);
+}
+:root[data-card-theme="blueprint"] .board.is-grid .row.bg-surface {
+  border-color: #60a5fa;
+  box-shadow: inset 0 0 0 2px rgba(96, 165, 250, 0.9);
+}
+:root[data-card-theme="blueprint"] .row:not(.board.is-grid .row) {
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  gap: 0.9rem 1rem;
+  margin-bottom: 0.45rem;
+  padding: 0.46rem 0.95rem 0.46rem 0.46rem;
+  border-radius: 0.2rem;
+  border: 1px solid var(--ct-border);
+  background: var(--ct-surface);
+}
+:root[data-card-theme="blueprint"] .row:not(.board.is-grid .row):hover {
+  border-color: var(--ct-border-hover);
+  background: var(--ct-surface-hover);
+}
+:root[data-card-theme="blueprint"] .row:not(.board.is-grid .row) .thumb {
+  border-radius: 0.1rem;
+  background: var(--ct-thumb-bg);
+  box-shadow: 0 0 0 1px var(--ct-mat);
+}
+:root[data-card-theme="blueprint"] .row:not(.board.is-grid .row).is-from-preset {
+  background: var(--ct-surface);
+  border-color: rgba(64, 156, 255, 0.72);
+}
+:root[data-card-theme="blueprint"] .row.is-select-list:not(.board.is-grid .row) {
+  padding-right: 3rem;
+}
+:root[data-card-theme="blueprint"] .card-depth::after {
+  opacity: 0 !important;
+}
+:root[data-card-theme="blueprint"] .preset-depth-card {
+  border-radius: 0.22rem;
+  border-color: var(--ct-border);
+  background: var(--ct-surface);
+  box-shadow: none;
+}
+:root[data-card-theme="blueprint"] .preset-depth-card .preset-card-media {
+  border-radius: 0;
+  background: var(--ct-thumb-bg);
+}
+:root[data-card-theme="blueprint"] .preset-depth-card .preset-card-body {
+  border-top: 1px solid var(--ct-rule);
+}
+:root[data-card-theme="blueprint"] .preset-depth-card .preset-card-title {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--ct-fg);
+}
+:root[data-card-theme="blueprint"] .preset-depth-card .preset-card-excerpt {
+  color: var(--ct-muted);
+}
+:root[data-card-theme="blueprint"] .preset-depth-card .preset-card-meta {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--ct-meta);
+}
+:root[data-card-theme="blueprint"] .preset-depth-card .preset-card-meta-primary {
+  color: var(--ct-fg);
+}
+:root[data-card-theme="blueprint"] .preset-depth-card .preset-card-mobile-bar {
+  border-top-color: var(--ct-rule);
+}
+
+/* 7. Gatefold Sleeve — full-bleed top art paired with flush colored jacket strip */
+:root[data-card-theme="vinyl"] .board.is-grid .row {
+  overflow: hidden;
+  padding: 0;
+  gap: 0;
+  border: 1px solid var(--ct-border);
+  border-radius: 0.45rem;
+  background: var(--ct-surface);
+  box-shadow: 0 12px 26px -14px rgba(0, 0, 0, 0.82);
+}
+:root[data-card-theme="vinyl"] .board.is-grid .row:hover {
+  border-color: var(--ct-border-hover);
+  background: var(--ct-surface-hover);
+}
+:root[data-card-theme="vinyl"] .board.is-grid .row .thumb {
+  border-radius: 0;
+  background: var(--ct-thumb-bg);
+}
+:root[data-card-theme="vinyl"] .board.is-grid .row .card-caption {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  border-top: 2px solid var(--ct-rule);
+  background: var(--ct-surface);
+  padding: 0.62rem 0.72rem;
+}
+:root[data-card-theme="vinyl"] .board.is-grid .row:hover .card-caption {
+  background: var(--ct-surface-hover);
+}
+:root[data-card-theme="vinyl"] .board.is-grid .row strong,
+:root[data-card-theme="vinyl"] .row strong {
+  color: var(--ct-fg);
+  font-size: 0.92rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+:root[data-card-theme="vinyl"] .board.is-grid .row.is-from-preset {
+  background: var(--ct-surface);
+  border-color: rgba(44, 110, 181, 0.72);
+  box-shadow: 0 12px 26px -14px rgba(0, 0, 0, 0.82);
+}
+:root[data-card-theme="vinyl"] .board.is-grid .row.is-from-preset .card-caption {
+  background: var(--ct-surface);
+  border-top-color: #1e62b5;
+}
+:root[data-card-theme="vinyl"] .board.is-grid .row.bg-surface {
+  border-color: #0a84ff;
+  box-shadow: inset 0 0 0 2px rgba(10, 132, 255, 0.92);
+}
+:root[data-card-theme="vinyl"] .row:not(.board.is-grid .row) {
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  gap: 0;
+  margin-bottom: 0.55rem;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 0.45rem;
+  border: 1px solid var(--ct-border);
+  background: var(--ct-surface);
+  box-shadow: 0 8px 20px -12px rgba(0, 0, 0, 0.68);
+}
+:root[data-card-theme="vinyl"] .row:not(.board.is-grid .row):hover {
+  background: var(--ct-surface-hover);
+}
+:root[data-card-theme="vinyl"] .row:not(.board.is-grid .row) .thumb {
+  border-radius: 0;
+  background: var(--ct-thumb-bg);
+}
+:root[data-card-theme="vinyl"] .row:not(.board.is-grid .row) .card-caption {
+  display: flex;
+  height: 100%;
+  align-items: center;
+  border-left: 2px solid var(--ct-rule);
+  padding: 0.65rem 1rem;
+}
+:root[data-card-theme="vinyl"] .row:not(.board.is-grid .row).is-from-preset {
+  background: var(--ct-surface);
+  border-color: rgba(44, 110, 181, 0.68);
+}
+:root[data-card-theme="vinyl"] .row:not(.board.is-grid .row).is-from-preset .card-caption {
+  border-left-color: #1e62b5;
+}
+:root[data-card-theme="vinyl"] .row.is-select-list:not(.board.is-grid .row) .card-caption {
+  padding-right: 3rem;
+}
+:root[data-card-theme="vinyl"] .preset-depth-card {
+  border-radius: 0.48rem;
+  border-color: var(--ct-border);
+  background: var(--ct-surface);
+  box-shadow: 0 14px 28px -14px rgba(0, 0, 0, 0.84);
+}
+:root[data-card-theme="vinyl"] .preset-depth-card .preset-card-media {
+  border-radius: 0;
+  background: var(--ct-thumb-bg);
+}
+:root[data-card-theme="vinyl"] .preset-depth-card .preset-card-body {
+  border-top: 2px solid var(--ct-rule);
+  background: var(--ct-surface);
+}
+:root[data-card-theme="vinyl"] .preset-depth-card .preset-card-title {
+  color: var(--ct-fg);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+:root[data-card-theme="vinyl"] .preset-depth-card .preset-card-excerpt {
+  color: var(--ct-muted);
+}
+:root[data-card-theme="vinyl"] .preset-depth-card .preset-card-meta {
+  color: var(--ct-meta);
+}
+:root[data-card-theme="vinyl"] .preset-depth-card .preset-card-meta-primary {
+  color: var(--ct-fg);
+}
+:root[data-card-theme="vinyl"] .preset-depth-card .preset-card-mobile-bar {
+  border-top-color: var(--ct-mat);
+}
+
