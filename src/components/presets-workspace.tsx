@@ -166,6 +166,7 @@ export function PresetsWorkspace({
   const importPresets = useVault((s) => s.importPresets);
   const savePresetDraft = useVault((s) => s.savePresetDraft);
   const convertPreset = useVault((s) => s.convertPreset);
+  const convertPresetFolderToLibrary = useVault((s) => s.convertPresetFolderToLibrary);
   const cloudUser = useVault((s) => s.cloudUser);
   const savingPresetsToLocal = useVault((s) => s.savingPresetsToLocal);
   const transferPresetsToLocal = useVault((s) => s.transferPresetsToLocal);
@@ -452,6 +453,14 @@ export function PresetsWorkspace({
     }
   }
 
+  function handleConvertFolderToLibrary(folder: Folder) {
+    setMobileFoldersOpen(false);
+    setMobileOptionsOpen(false);
+    void convertPresetFolderToLibrary(folder.id).catch((err) => {
+      toast(err instanceof Error ? err.message : "Could not convert folder.", true);
+    });
+  }
+
   const hasActiveFilters = Boolean(normalizedQuery || starredOnly);
   const hasCustomOptions = sortMode !== "starred" || selectMode;
   const workspaceTitle = browseAll
@@ -606,6 +615,7 @@ export function PresetsWorkspace({
                 setMobileFoldersOpen(false);
                 exportPresets(folder);
               }}
+              onConvertToLibrary={handleConvertFolderToLibrary}
               onDelete={(folder) => {
                 setMobileFoldersOpen(false);
                 requestDeleteFolder(folder);
@@ -1056,6 +1066,7 @@ export function PresetsWorkspace({
                     onNewSubfolder={() => setFolderDialog({ mode: "new", parentId: folder.id })}
                     onRename={() => setFolderDialog({ mode: "edit", folder })}
                     onExport={() => exportPresets(folder)}
+                    onConvertToLibrary={() => handleConvertFolderToLibrary(folder)}
                     onDelete={() => requestDeleteFolder(folder)}
                   />
                 ))}
@@ -1671,6 +1682,14 @@ export function PresetsWorkspace({
                   </button>
                   <button
                     type="button"
+                    onClick={() => handleConvertFolderToLibrary(currentFolder)}
+                    className="flex min-h-[46px] w-full items-center gap-3 px-3.5 text-left text-[15px] font-medium text-[#f5f5f7] active:bg-white/[0.05]"
+                  >
+                    <Layers className="size-4 text-[#98989f]" />
+                    <span>Convert to Library Folder</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => {
                       setMobileOptionsOpen(false);
                       requestDeleteFolder(currentFolder);
@@ -1832,6 +1851,7 @@ function FolderTreeList({
   onNewSubfolder,
   onRename,
   onExport,
+  onConvertToLibrary,
   onDelete,
 }: {
   parentId: string | null;
@@ -1846,6 +1866,7 @@ function FolderTreeList({
   onNewSubfolder: (id: string) => void;
   onRename: (folder: Folder) => void;
   onExport: (folder: Folder) => void;
+  onConvertToLibrary: (folder: Folder) => void;
   onDelete: (folder: Folder) => void;
 }) {
   const items = (childFoldersMap.get(parentId) ?? []).slice().sort((a, b) => a.name.localeCompare(b.name));
@@ -1875,6 +1896,7 @@ function FolderTreeList({
               onNewSubfolder={() => onNewSubfolder(folder.id)}
               onRename={() => onRename(folder)}
               onExport={() => onExport(folder)}
+              onConvertToLibrary={() => onConvertToLibrary(folder)}
               onDelete={() => onDelete(folder)}
             />
             {hasChildren && isExpanded ? (
@@ -1891,6 +1913,7 @@ function FolderTreeList({
                 onNewSubfolder={onNewSubfolder}
                 onRename={onRename}
                 onExport={onExport}
+                onConvertToLibrary={onConvertToLibrary}
                 onDelete={onDelete}
               />
             ) : null}
@@ -1914,6 +1937,7 @@ function FolderTreeRow({
   onNewSubfolder,
   onRename,
   onExport,
+  onConvertToLibrary,
   onDelete,
 }: {
   folder: Folder;
@@ -1928,6 +1952,7 @@ function FolderTreeRow({
   onNewSubfolder: () => void;
   onRename: () => void;
   onExport: () => void;
+  onConvertToLibrary: () => void;
   onDelete: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -1996,6 +2021,7 @@ function FolderTreeRow({
           { label: "New subfolder", icon: <FolderPlus className="size-3.5" />, onSelect: onNewSubfolder },
           { label: "Rename", icon: <Pencil className="size-3.5" />, onSelect: onRename },
           { label: "Export folder", icon: <Download className="size-3.5" />, onSelect: onExport },
+          { label: "Convert to Library Folder", icon: <Layers className="size-3.5" />, onSelect: onConvertToLibrary },
           { label: "Delete folder", icon: <Trash2 className="size-3.5" />, onSelect: onDelete, danger: true },
         ]}
       />
@@ -2015,6 +2041,7 @@ function SubfolderTile({
   onNewSubfolder,
   onRename,
   onExport,
+  onConvertToLibrary,
   onDelete,
 }: {
   folder: Folder;
@@ -2024,6 +2051,7 @@ function SubfolderTile({
   onNewSubfolder: () => void;
   onRename: () => void;
   onExport: () => void;
+  onConvertToLibrary: () => void;
   onDelete: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -2071,6 +2099,7 @@ function SubfolderTile({
           { label: "New subfolder", icon: <FolderPlus className="size-3.5" />, onSelect: onNewSubfolder },
           { label: "Rename", icon: <Pencil className="size-3.5" />, onSelect: onRename },
           { label: "Export folder", icon: <Download className="size-3.5" />, onSelect: onExport },
+          { label: "Convert to Library Folder", icon: <Layers className="size-3.5" />, onSelect: onConvertToLibrary },
           { label: "Delete folder", icon: <Trash2 className="size-3.5" />, onSelect: onDelete, danger: true },
         ]}
       />

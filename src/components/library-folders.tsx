@@ -18,21 +18,19 @@ import { deleteBlobs, newId, putBlob } from "@/lib/vault/db";
 import { useCulledBlobUrl, useMediaInView } from "@/lib/vault/media-culling";
 import { allCards, useVault } from "@/lib/vault/store";
 import { cardDepthHandlers } from "@/lib/vault/use-card-depth";
-import type { VaultItem } from "@/lib/vault/types";
-
-export const LIBRARY_FOLDERS_KEY = "prompt-vault-library-folders-v1";
-
-type LibraryFolder = {
-  id: string;
-  name: string;
-  parentId: string | null;
-  cardIds: string[];
-  thumbnailKey?: string;
-  createdAt: number;
-};
+import { LIBRARY_FOLDERS_KEY, type LibraryFolder, type VaultItem } from "@/lib/vault/types";
 
 // Keeps the active folder open when navigating into a card detail view and back.
 let lastOpenFolderId: string | null = null;
+
+if (typeof window !== "undefined") {
+  window.addEventListener("library-folders-updated", (event) => {
+    const detail = (event as CustomEvent<{ openFolderId?: string | null }>).detail;
+    if (detail && "openFolderId" in detail) {
+      lastOpenFolderId = detail.openFolderId ?? null;
+    }
+  });
+}
 
 function readLibraryFolders(): LibraryFolder[] {
   try {
@@ -139,6 +137,19 @@ export function LibraryFoldersView({
   useEffect(() => {
     lastOpenFolderId = currentFolderId;
   }, [currentFolderId]);
+
+  useEffect(() => {
+    const onFoldersUpdated = (event: Event) => {
+      const next = readLibraryFolders();
+      setFolders(next);
+      const detail = (event as CustomEvent<{ openFolderId?: string | null }>).detail;
+      if (detail && "openFolderId" in detail) {
+        setCurrentFolderId(detail.openFolderId ?? null);
+      }
+    };
+    window.addEventListener("library-folders-updated", onFoldersUpdated);
+    return () => window.removeEventListener("library-folders-updated", onFoldersUpdated);
+  }, []);
 
   useEffect(() => {
     if (!menuFolderId) return;

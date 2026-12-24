@@ -64,7 +64,17 @@ export type Screen =
   | { name: "card"; id: string }
   | { name: "preset"; id: string };
 
+export type LibraryFolder = {
+  id: string;
+  name: string;
+  parentId: string | null;
+  cardIds: string[];
+  thumbnailKey?: string;
+  createdAt: number;
+};
+
 export const DATASET_KEY = "prompt-vault-imported-datasets-v1";
+export const LIBRARY_FOLDERS_KEY = "prompt-vault-library-folders-v1";
 export const UI_KEY = "prompt-vault-ui-v1";
 export const DB_NAME = "prompt-vault-app-v1";
 export const BLOB_STORE = "blobs";

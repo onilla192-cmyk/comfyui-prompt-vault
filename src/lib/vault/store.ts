@@ -43,7 +43,17 @@ import {
   videoPosterBlob,
   writeDatasets,
 } from "./db";
-import { UI_KEY, type Dataset, type Folder, type Preset, type Screen, type Thumbnail, type VaultItem } from "./types";
+import {
+  LIBRARY_FOLDERS_KEY,
+  UI_KEY,
+  type Dataset,
+  type Folder,
+  type LibraryFolder,
+  type Preset,
+  type Screen,
+  type Thumbnail,
+  type VaultItem,
+} from "./types";
 
 type Notice = { text: string; error?: boolean } | null;
 
@@ -179,6 +189,7 @@ type State = {
   clearLibrary: () => Promise<void>;
   convertCard: (id: string) => Promise<void>;
   convertPreset: (id: string) => Promise<void>;
+  convertPresetFolderToLibrary: (folderId: string) => Promise<void>;
   savePresetDraft: (draft: {
     id?: string;
     title: string;
@@ -1430,6 +1441,172 @@ export const useVault = create<State>((set, get) => {
         set({ datasets, screen: { name: "vault" }, selectMode: false, selected: [] });
       }
       get().toast("Converted to prompt card.");
+    },
+    convertPresetFolderToLibrary: async (folderId) => {
+      const user = get().cloudUser;
+      const allFolders = get().folders;
+      const rootFolder = allFolders.find((entry) => entry.id === folderId);
+      if (!rootFolder) throw new Error("That folder is gone.");
+
+      const childrenByParent = new Map<string, Folder[]>();
+      for (const folder of allFolders) {
+        if (!folder.parentId) continue;
+        const list = childrenByParent.get(folder.parentId) ?? [];
+        list.push(folder);
+        childrenByParent.set(folder.parentId, list);
+      }
+
+      const subtreeFolders: Folder[] = [];
+      const visited = new Set<string>();
+      const queue: Folder[] = [rootFolder];
+      while (queue.length > 0) {
+        const current = queue.shift()!;
+        if (visited.has(current.id)) continue;
+        visited.add(current.id);
+        subtreeFolders.push(current);
+        const children = (childrenByParent.get(current.id) ?? []).slice().sort((a, b) => a.name.localeCompare(b.name));
+        for (const child of children) {
+          if (!visited.has(child.id)) queue.push(child);
+        }
+      }
+
+      const folderIdMap = new Map<string, string>();
+      const cardIdsByLibraryFolder = new Map<string, string[]>();
+      for (const folder of subtreeFolders) {
+        const mappedId = newId("lfolder");
+        folderIdMap.set(folder.id, mappedId);
+        cardIdsByLibraryFolder.set(mappedId, []);
+      }
+
+      const convertedItems: VaultItem[] = [];
+      const matchingPresets = get().presets.filter((preset) => preset.folderId && visited.has(preset.folderId));
+      for (const preset of matchingPresets) {
+        const mappedFolderId = preset.folderId ? folderIdMap.get(preset.folderId) : undefined;
+        if (!mappedFolderId) continue;
+
+        const images: VaultItem["images"] = [];
+        if (preset.thumbnail?.dataUrl) {
+          try {
+            const blob = decodeDataUrl(preset.thumbnail.dataUrl);
+            const mimeType = preset.thumbnail.type || blob.type || "image/png";
+            const isVideo = isVideoMime(mimeType);
+            const cacheKey = scopedKey(user, "media");
+            await putBlob(cacheKey, blob);
+            let posterKey: string | undefined;
+            if (isVideo && preset.thumbnail.posterDataUrl) {
+              try {
+                const posterBlob = decodeDataUrl(preset.thumbnail.posterDataUrl);
+                posterKey = scopedKey(user, "poster");
+                await putBlob(posterKey, posterBlob);
+              } catch {
+                posterKey = undefined;
+              }
+            }
+            const ext = isVideo ? "mp4" : mimeType.split("/")[1]?.replace("jpeg", "jpg") || "png";
+            const baseName = preset.title.trim().replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "preset-media";
+            images.push({
+              id: newId("ref"),
+              cacheKey,
+              filename: `${baseName}.${ext}`,
+              mimeType,
+              ...(posterKey ? { posterKey } : {}),
+            });
+          } catch {
+            // Skip unreadable media blob so remaining cards and folder structure still convert.
+          }
+        }
+
+        const item: VaultItem = {
+          id: newId("item"),
+          name: preset.title.trim() || preset.prompt.trim().split(/\s+/).slice(0, 4).join(" ") || "Untitled card",
+          prompt: preset.prompt,
+          fromPreset: true,
+          ...(preset.starred ? { favorited: true } : {}),
+          images,
+        };
+        convertedItems.push(item);
+        cardIdsByLibraryFolder.get(mappedFolderId)?.push(item.id);
+      }
+
+      let existingLibraryFolders: LibraryFolder[] = [];
+      try {
+        const raw = localStorage.getItem(LIBRARY_FOLDERS_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as unknown;
+          if (Array.isArray(parsed)) {
+            existingLibraryFolders = parsed
+              .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object"))
+              .map((entry) => ({
+                id: typeof entry.id === "string" && entry.id ? entry.id : newId("lfolder"),
+                name: typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : "Untitled folder",
+                parentId: typeof entry.parentId === "string" && entry.parentId ? entry.parentId : null,
+                cardIds: Array.isArray(entry.cardIds)
+                  ? Array.from(new Set(entry.cardIds.filter((id): id is string => typeof id === "string")))
+                  : [],
+                ...(typeof entry.thumbnailKey === "string" && entry.thumbnailKey
+                  ? { thumbnailKey: entry.thumbnailKey }
+                  : {}),
+                createdAt: typeof entry.createdAt === "number" ? entry.createdAt : Date.now(),
+              }));
+          }
+        }
+      } catch {
+        existingLibraryFolders = [];
+      }
+
+      const now = Date.now();
+      const newLibraryFolders: LibraryFolder[] = subtreeFolders.map((folder, index) => {
+        const mappedId = folderIdMap.get(folder.id)!;
+        const mappedParentId =
+          folder.id === rootFolder.id
+            ? null
+            : folder.parentId
+              ? (folderIdMap.get(folder.parentId) ?? null)
+              : null;
+        return {
+          id: mappedId,
+          name: folder.name.trim() || "Untitled folder",
+          parentId: mappedParentId,
+          cardIds: cardIdsByLibraryFolder.get(mappedId) ?? [],
+          createdAt: now + index,
+        };
+      });
+
+      const mergedFolders = [...existingLibraryFolders, ...newLibraryFolders];
+      localStorage.setItem(LIBRARY_FOLDERS_KEY, JSON.stringify(mergedFolders));
+      window.dispatchEvent(new CustomEvent("library-folders-updated", { detail: { openFolderId: null } }));
+
+      const datasets = [...get().datasets];
+      if (convertedItems.length > 0) {
+        let handmade = datasets.find((page) => page.id === "handmade");
+        if (!handmade) {
+          handmade = { id: "handmade", name: "Handmade cards", importedAt: new Date().toISOString(), items: [] };
+          datasets.push(handmade);
+        } else {
+          const index = datasets.indexOf(handmade);
+          handmade = { ...handmade, items: [...handmade.items] };
+          datasets[index] = handmade;
+        }
+        handmade.items.push(...convertedItems);
+      }
+
+      if (user) {
+        for (const item of convertedItems) {
+          cloudArchived.cards.delete(item.id);
+        }
+        if (convertedItems.length > 0) {
+          cloudArchived.datasets.delete("handmade");
+        }
+        set({ datasets, screen: { name: "blank" }, selectMode: false, selected: [] });
+        if (convertedItems.length > 0) scheduleAutoSync(true);
+      } else {
+        if (convertedItems.length > 0) writeDatasets(datasets);
+        set({ datasets, screen: { name: "blank" }, selectMode: false, selected: [] });
+      }
+
+      get().toast(
+        `Converted "${rootFolder.name}" (${convertedItems.length} card${convertedItems.length === 1 ? "" : "s"}) to Library folders.`,
+      );
     },
     savePresetDraft: async (draft) => {
       const title = draft.title.trim();
