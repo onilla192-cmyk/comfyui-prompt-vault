@@ -9,6 +9,7 @@ import {
   getCardThemeDefinition,
   getThemePalette,
   setCardTheme,
+  setCardThemeColor,
   useCardThemeState,
   type CardThemeDefinition,
   type CardThemeId,
@@ -308,8 +309,13 @@ function ThemePreviewCard({
           }}
         >
           <span
-            className="block truncate text-[12.5px] font-semibold tracking-[-0.02em] [text-shadow:0_1px_6px_rgba(0,0,0,0.75)]"
-            style={titleStyle}
+            className="block truncate text-[12.5px] font-semibold tracking-[-0.02em]"
+            style={{
+              ...titleStyle,
+              textShadow: palette.isLight
+                ? "0 1px 4px rgba(255,255,255,0.52)"
+                : "0 1px 6px rgba(0,0,0,0.75)",
+            }}
           >
             {sample.title}
           </span>
@@ -482,6 +488,99 @@ function ColorSwatch({ palette }: { palette: CardThemePalette }) {
   );
 }
 
+function ColorControls({
+  theme,
+  palette,
+  paletteIndex,
+  onCycle,
+  onPick,
+  pinned = false,
+}: {
+  theme: CardThemeDefinition;
+  palette: CardThemePalette;
+  paletteIndex: number;
+  onCycle: (direction: -1 | 1) => void;
+  onPick: (colorId: string) => void;
+  pinned?: boolean;
+}) {
+  return (
+    <div
+      className={`border-t px-3 pt-2.5 pb-3 sm:px-4 ${
+        pinned ? "border-white/[0.1] bg-black/25" : "border-white/[0.08] bg-black/20"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          aria-label={`Previous ${theme.name} color`}
+          onClick={() => onCycle(-1)}
+          className={`grid size-9 shrink-0 place-items-center rounded-xl border text-[#f5f5f7] transition-colors active:scale-[0.96] ${
+            pinned
+              ? "border-white/[0.14] bg-[#242830] hover:border-white/[0.3] hover:bg-[#2f3540]"
+              : "border-white/[0.12] bg-[#242429] hover:border-white/[0.26] hover:bg-[#2f2f36]"
+          }`}
+        >
+          <ChevronLeft className="size-4 shrink-0" />
+        </button>
+
+        <div className="flex min-w-0 items-center gap-2 px-1">
+          <ColorSwatch palette={palette} />
+          <span className="truncate text-[13px] font-medium text-[#f5f5f7]">
+            {palette.name}
+          </span>
+          <span className="shrink-0 text-[11.5px] tabular-nums text-[#8e8e93]">
+            {paletteIndex + 1}/{theme.palettes.length}
+          </span>
+        </div>
+
+        <button
+          type="button"
+          aria-label={`Next ${theme.name} color`}
+          onClick={() => onCycle(1)}
+          className={`grid size-9 shrink-0 place-items-center rounded-xl border text-[#f5f5f7] transition-colors active:scale-[0.96] ${
+            pinned
+              ? "border-white/[0.14] bg-[#242830] hover:border-white/[0.3] hover:bg-[#2f3540]"
+              : "border-white/[0.12] bg-[#242429] hover:border-white/[0.26] hover:bg-[#2f2f36]"
+          }`}
+        >
+          <ChevronRight className="size-4 shrink-0" />
+        </button>
+      </div>
+
+      {/* Clickable full-spectrum swatch strip */}
+      <div
+        role="group"
+        aria-label={`${theme.name} color palette`}
+        className="mt-2.5 flex items-center justify-center gap-1.5 overflow-x-auto pb-0.5"
+      >
+        {theme.palettes.map((option) => {
+          const isCurrent = option.id === palette.id;
+          return (
+            <button
+              key={option.id}
+              type="button"
+              title={option.name}
+              aria-label={`${theme.name} ${option.name}`}
+              aria-pressed={isCurrent}
+              onClick={() => onPick(option.id)}
+              className={`size-3.5 shrink-0 rounded-full border transition-transform hover:scale-125 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a84ff] ${
+                isCurrent
+                  ? "scale-125 border-white ring-2 ring-[#0a84ff]/80"
+                  : "border-white/25 opacity-85 hover:opacity-100"
+              }`}
+              style={{
+                background: option.swatchAccent
+                  ? `linear-gradient(135deg, ${option.swatch} 50%, ${option.swatchAccent} 50%)`
+                  : option.swatch,
+              }}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function CardThemesPage({ onClose }: { onClose: () => void }) {
   const { theme: activeTheme, colors } = useCardThemeState();
   const datasets = useVault((s) => s.datasets);
@@ -520,6 +619,13 @@ export function CardThemesPage({ onClose }: { onClose: () => void }) {
 
   function handleCycleColor(theme: CardThemeDefinition, direction: -1 | 1) {
     const nextPalette = cycleCardThemeColor(theme.id, direction);
+    if (theme.id === activeTheme) {
+      toast(`${theme.name} color: ${nextPalette.name}.`);
+    }
+  }
+
+  function handlePickColor(theme: CardThemeDefinition, colorId: string) {
+    const nextPalette = setCardThemeColor(theme.id, colorId, theme.id === activeTheme);
     if (theme.id === activeTheme) {
       toast(`${theme.name} color: ${nextPalette.name}.`);
     }
@@ -657,35 +763,14 @@ export function CardThemesPage({ onClose }: { onClose: () => void }) {
                       </p>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 border-t border-white/[0.1] bg-black/25 px-3 py-2.5 sm:px-4">
-                      <button
-                        type="button"
-                        aria-label={`Previous ${theme.name} color`}
-                        onClick={() => handleCycleColor(theme, -1)}
-                        className="grid size-9 shrink-0 place-items-center rounded-xl border border-white/[0.14] bg-[#242830] text-[#f5f5f7] transition-colors hover:border-white/[0.3] hover:bg-[#2f3540] active:scale-[0.96]"
-                      >
-                        <ChevronLeft className="size-4 shrink-0" />
-                      </button>
-
-                      <div className="flex min-w-0 items-center gap-2 px-1">
-                        <ColorSwatch palette={palette} />
-                        <span className="truncate text-[13px] font-medium text-[#f5f5f7]">
-                          {palette.name}
-                        </span>
-                        <span className="shrink-0 text-[11.5px] tabular-nums text-[#8e9bb0]">
-                          {paletteIndex + 1}/{theme.palettes.length}
-                        </span>
-                      </div>
-
-                      <button
-                        type="button"
-                        aria-label={`Next ${theme.name} color`}
-                        onClick={() => handleCycleColor(theme, 1)}
-                        className="grid size-9 shrink-0 place-items-center rounded-xl border border-white/[0.14] bg-[#242830] text-[#f5f5f7] transition-colors hover:border-white/[0.3] hover:bg-[#2f3540] active:scale-[0.96]"
-                      >
-                        <ChevronRight className="size-4 shrink-0" />
-                      </button>
-                    </div>
+                    <ColorControls
+                      theme={theme}
+                      palette={palette}
+                      paletteIndex={paletteIndex}
+                      pinned={true}
+                      onCycle={(dir) => handleCycleColor(theme, dir)}
+                      onPick={(colorId) => handlePickColor(theme, colorId)}
+                    />
                   </div>
                 </article>
               </section>
@@ -758,35 +843,13 @@ export function CardThemesPage({ onClose }: { onClose: () => void }) {
                       </div>
                     </button>
 
-                    <div className="flex items-center justify-between gap-2 border-t border-white/[0.08] bg-black/20 px-3 py-2.5 sm:px-4">
-                      <button
-                        type="button"
-                        aria-label={`Previous ${theme.name} color`}
-                        onClick={() => handleCycleColor(theme, -1)}
-                        className="grid size-9 shrink-0 place-items-center rounded-xl border border-white/[0.12] bg-[#242429] text-[#f5f5f7] transition-colors hover:border-white/[0.26] hover:bg-[#2f2f36] active:scale-[0.96]"
-                      >
-                        <ChevronLeft className="size-4 shrink-0" />
-                      </button>
-
-                      <div className="flex min-w-0 items-center gap-2 px-1">
-                        <ColorSwatch palette={palette} />
-                        <span className="truncate text-[13px] font-medium text-[#f5f5f7]">
-                          {palette.name}
-                        </span>
-                        <span className="shrink-0 text-[11.5px] tabular-nums text-[#8e8e93]">
-                          {paletteIndex + 1}/{theme.palettes.length}
-                        </span>
-                      </div>
-
-                      <button
-                        type="button"
-                        aria-label={`Next ${theme.name} color`}
-                        onClick={() => handleCycleColor(theme, 1)}
-                        className="grid size-9 shrink-0 place-items-center rounded-xl border border-white/[0.12] bg-[#242429] text-[#f5f5f7] transition-colors hover:border-white/[0.26] hover:bg-[#2f2f36] active:scale-[0.96]"
-                      >
-                        <ChevronRight className="size-4 shrink-0" />
-                      </button>
-                    </div>
+                    <ColorControls
+                      theme={theme}
+                      palette={palette}
+                      paletteIndex={paletteIndex}
+                      onCycle={(dir) => handleCycleColor(theme, dir)}
+                      onPick={(colorId) => handlePickColor(theme, colorId)}
+                    />
                   </article>
                 );
               })}

@@ -720,6 +720,9 @@ body { min-width:320px; }
   letter-spacing: -0.02em;
   text-shadow: 0 1px 8px rgba(0, 0, 0, 0.72);
 }
+:root[data-card-theme="cinema"][data-card-color-mode="light"] .board.is-grid .row strong {
+  text-shadow: 0 1px 4px rgba(255, 255, 255, 0.52);
+}
 :root[data-card-theme="cinema"] .board.is-grid .row.is-from-preset {
   background: var(--ct-thumb-bg);
   box-shadow:
