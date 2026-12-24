@@ -572,6 +572,7 @@ export function LibraryFoldersView({
             <button
               key={item.id}
               type="button"
+              data-card-id={item.id}
               onClick={() => (selectMode ? toggleSelected(item.id) : setScreen({ name: "card", id: item.id }))}
               {...depthHandlers}
               className={`row card-depth relative w-full${isSelected ? " bg-surface ring-2 ring-inset ring-[#0a84ff]/80" : ""}${selectMode && !grid ? " is-select-list" : ""}`}
@@ -599,7 +600,7 @@ export function LibraryFoldersView({
             <div
               role="toolbar"
               aria-label="Folder actions"
-              className="fixed bottom-[calc(66px+env(safe-area-inset-bottom))] left-1/2 z-10 inline-flex -translate-x-1/2 items-center divide-x divide-white/[0.1] overflow-hidden rounded-full border border-white/[0.14] bg-[#242427]/92 shadow-[0_8px_28px_rgba(0,0,0,0.45)] backdrop-blur-md"
+              className="desktop-folder-pill fixed bottom-[calc(66px+env(safe-area-inset-bottom))] left-1/2 z-10 inline-flex -translate-x-1/2 items-center divide-x divide-white/[0.1] overflow-hidden rounded-full border border-white/[0.14] bg-[#242427]/92 shadow-[0_8px_28px_rgba(0,0,0,0.45)] backdrop-blur-md"
             >
               <button
                 type="button"

@@ -1706,3 +1706,31 @@ body { min-width:320px; }
   }
 }
 
+/* ============================================================
+   Desktop-Only Layout Adjustments (mobile strictly untouched)
+   ============================================================ */
+@media (min-width: 1024px) {
+  :root[data-desktop-layout="sidebar"] .desktop-folder-pill {
+    left: calc(50% + 126px);
+    bottom: 24px;
+  }
+  :root[data-desktop-layout="topbar"] .desktop-folder-pill {
+    bottom: 24px;
+  }
+  :root[data-desktop-layout="split"] .desktop-folder-pill {
+    left: calc(50% - 136px);
+    bottom: 24px;
+  }
+  :root[data-desktop-layout="rail"] .desktop-folder-pill {
+    bottom: 84px;
+  }
+  :root[data-desktop-layout="split"] .board.is-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1280px) {
+  :root[data-desktop-layout="split"] .desktop-folder-pill {
+    left: calc(50% - 154px);
+  }
+}
+

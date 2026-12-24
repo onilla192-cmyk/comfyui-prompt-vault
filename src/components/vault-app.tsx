@@ -11,12 +11,15 @@ import {
 import { isVaultExportPayload, normalizeVaultExportPayload, summarizeVaultExportPayload } from "@/lib/vault/backup-format";
 import { useLibraryFolderCardIds } from "@/lib/vault/library-folder-refs";
 import { getCardThemeDefinition, getThemePalette, useCardThemeState } from "@/lib/vault/card-theme";
+import { getDesktopLayoutDefinition, useDesktopLayoutState, useIsDesktop } from "@/lib/vault/desktop-layout";
 import { useFolderThemeState } from "@/lib/vault/folder-theme";
 import { allCards, useVault, visibleVaultCards } from "@/lib/vault/store";
 import { cardDepthHandlers } from "@/lib/vault/use-card-depth";
 import type { VaultItem } from "@/lib/vault/types";
 import { ArrowLeft, Check, ChevronLeft, ChevronRight, Copy, Film, Image as ImageIcon, ImagePlus, Layers, Link2, Maximize2, Menu, Minimize2, Star, Trash2, Upload, X } from "lucide-react";
 import { CardThemesPage } from "./card-themes-page";
+import { DesktopLayoutsPage } from "./desktop-layouts-page";
+import { DesktopShell, type DesktopWorkspaceActions, type WorkspaceMode } from "./desktop-shells";
 import { ErrorBoundary } from "./error-boundary";
 import { GoogleDriveBackupDialog, GoogleDriveDrawerSection, type DriveDialogTab } from "./google-drive-section";
 import { IndexedDbViewerDialog } from "./indexeddb-viewer";
@@ -27,17 +30,46 @@ import { PresetDetailView } from "./preset-detail-view";
 import { PresetsWorkspace } from "./presets-workspace";
 
 export function VaultApp() {
-  useCardThemeState();
+  const { theme: cardTheme, colors: cardThemeColors } = useCardThemeState();
   useFolderThemeState();
+  const desktopLayout = useDesktopLayoutState();
+  const isDesktop = useIsDesktop();
+  const activeDesktopLayout = isDesktop ? desktopLayout : "default";
+
   const boot = useVault((state) => state.boot);
   const notice = useVault((state) => state.notice);
   const screen = useVault((state) => state.screen);
   const setScreen = useVault((state) => state.setScreen);
+  const toggleSelect = useVault((state) => state.toggleSelect);
+  const selectMode = useVault((state) => state.selectMode);
+  const clearLibrary = useVault((state) => state.clearLibrary);
+  const toggleGrid = useVault((state) => state.toggleLayout);
+  const grid = useVault((state) => !!state.layouts.library);
+
   const [slideDir, setSlideDir] = useState<"prev" | "next" | null>(null);
+  const [menu, setMenu] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [exporting, setExporting] = useState<{ folderId: string | null } | null>(null);
+  const [driveDialog, setDriveDialog] = useState<{ tab: DriveDialogTab; folderId: string | null } | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [storageViewerOpen, setStorageViewerOpen] = useState(false);
+  const [themesOpen, setThemesOpen] = useState(false);
+  const [desktopLayoutsOpen, setDesktopLayoutsOpen] = useState(false);
+  const closeMenu = () => setMenu(false);
 
   useEffect(() => {
     void boot();
   }, [boot]);
+
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("vault-drawer-toggled", { detail: { open: menu } }));
+  }, [menu]);
+
+  useEffect(() => {
+    return () => {
+      window.dispatchEvent(new CustomEvent("vault-drawer-toggled", { detail: { open: false } }));
+    };
+  }, []);
 
   const dockMode: "vault" | "favorites" | "blank" | null =
     screen.name === "vault"
@@ -47,6 +79,18 @@ export function VaultApp() {
         : screen.name === "blank"
           ? "blank"
           : null;
+
+  const workspaceMode: WorkspaceMode =
+    screen.name === "presets"
+      ? "presets"
+      : screen.name === "favorites"
+        ? "favorites"
+        : screen.name === "blank"
+          ? "blank"
+          : "vault";
+
+  const dialogActiveMode: "vault" | "favorites" | "blank" = dockMode ?? "vault";
+  const favoritesActive = workspaceMode === "favorites";
 
   function navigateCarousel(direction: "prev" | "next") {
     if (!dockMode) return;
@@ -61,33 +105,285 @@ export function VaultApp() {
     setScreen({ name: "blank" });
   }
 
+  const workspaceActions: DesktopWorkspaceActions = {
+    onOpenImport: () => {
+      closeMenu();
+      setImporting(true);
+    },
+    onOpenExport: () => {
+      closeMenu();
+      setExporting({
+        folderId: workspaceMode === "blank" ? getActiveLibraryFolderId() : null,
+      });
+    },
+    onOpenDrive: (tab) => {
+      closeMenu();
+      setDriveDialog({
+        tab,
+        folderId: workspaceMode === "blank" ? getActiveLibraryFolderId() : null,
+      });
+    },
+    onOpenCardThemes: () => {
+      closeMenu();
+      setThemesOpen(true);
+    },
+    onOpenDesktopLayouts: () => {
+      closeMenu();
+      setDesktopLayoutsOpen(true);
+    },
+    onOpenStorageViewer: () => {
+      closeMenu();
+      setStorageViewerOpen(true);
+    },
+    onOpenClearConfirm: () => {
+      closeMenu();
+      setConfirmClear(true);
+    },
+  };
+
+  const sharedDrawerMenu = (
+    <div className="mx-auto w-full max-w-2xl space-y-3">
+      {activeDesktopLayout === "default" || activeDesktopLayout === "rail" ? (
+        <div aria-hidden="true" className="mx-auto h-1 w-9 rounded-full bg-white/20" />
+      ) : null}
+
+      {/* Navigation: Library | Presets | Favorites */}
+      <div>
+        <p className="mb-1.5 px-1 text-[10.5px] font-medium uppercase tracking-[0.14em] text-[#8e8e93]">
+          Navigate
+        </p>
+        <div className="grid grid-cols-3 gap-1.5" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workspaceMode === "vault"}
+            onClick={() => {
+              closeMenu();
+              if (workspaceMode !== "vault") setScreen({ name: "vault" });
+            }}
+            className={`h-10 rounded-xl border text-[13px] font-semibold transition-colors ${
+              workspaceMode === "vault"
+                ? "border-[#0a84ff]/45 bg-[#0a84ff]/16 text-white"
+                : "border-white/[0.08] bg-[#262629] text-[#c7c7cc] hover:bg-[#303034] hover:text-white"
+            }`}
+          >
+            Library
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={workspaceMode === "presets"}
+            onClick={() => {
+              closeMenu();
+              setScreen({ name: "presets" });
+            }}
+            className={`h-10 rounded-xl border text-[13px] font-semibold transition-colors ${
+              workspaceMode === "presets"
+                ? "border-[#0a84ff]/45 bg-[#0a84ff]/16 text-white"
+                : "border-white/[0.08] bg-[#262629] text-[#c7c7cc] hover:bg-[#303034] hover:text-white"
+            }`}
+          >
+            Presets
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={favoritesActive}
+            onClick={() => {
+              closeMenu();
+              setScreen({ name: favoritesActive ? "vault" : "favorites" });
+            }}
+            className={`inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border text-[13px] font-semibold transition-colors ${
+              favoritesActive
+                ? "border-[#0a84ff]/45 bg-[#0a84ff]/16 text-white"
+                : "border-white/[0.08] bg-[#262629] text-[#c7c7cc] hover:bg-[#303034] hover:text-white"
+            }`}
+          >
+            <Star className={`size-3.5 shrink-0${favoritesActive ? " fill-current text-[#f5c542]" : ""}`} />
+            <span>Favorites</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Google Drive JSON Backup & Restore */}
+      <GoogleDriveDrawerSection
+        activeMode={dialogActiveMode}
+        activeFolderId={workspaceMode === "blank" ? getActiveLibraryFolderId() : null}
+        onCloseDrawer={closeMenu}
+        onOpenManager={(tab) => workspaceActions.onOpenDrive(tab)}
+      />
+
+      {/* Options Grid */}
+      <div>
+        <p className="mb-1.5 px-1 text-[10.5px] font-medium uppercase tracking-[0.14em] text-[#8e8e93]">
+          Options
+        </p>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={workspaceActions.onOpenImport}
+            className="flex min-h-[40px] items-center justify-center rounded-xl border border-white/[0.08] bg-[#262629] px-3 text-[13px] font-medium text-[#f5f5f7] transition-colors hover:bg-[#303034]"
+          >
+            Import
+          </button>
+          <button
+            type="button"
+            onClick={workspaceActions.onOpenExport}
+            className="flex min-h-[40px] items-center justify-center rounded-xl border border-white/[0.08] bg-[#262629] px-3 text-[13px] font-medium text-[#f5f5f7] transition-colors hover:bg-[#303034]"
+          >
+            Export
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleGrid("library")}
+            className={`flex min-h-[40px] items-center justify-center rounded-xl border px-3 text-[13px] font-medium transition-colors ${
+              grid
+                ? "border-[#0a84ff]/45 bg-[#0a84ff]/16 text-[#70b8ff]"
+                : "border-white/[0.08] bg-[#262629] text-[#f5f5f7] hover:bg-[#303034]"
+            }`}
+          >
+            Grid view
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              toggleSelect();
+              closeMenu();
+            }}
+            className={`flex min-h-[40px] items-center justify-center rounded-xl border px-3 text-[13px] font-medium transition-colors ${
+              selectMode
+                ? "border-[#0a84ff]/45 bg-[#0a84ff]/16 text-[#70b8ff]"
+                : "border-white/[0.08] bg-[#262629] text-[#f5f5f7] hover:bg-[#303034]"
+            }`}
+          >
+            Select
+          </button>
+          <button
+            type="button"
+            onClick={workspaceActions.onOpenCardThemes}
+            className="col-span-2 flex min-h-[40px] items-center justify-between rounded-xl border border-white/[0.08] bg-[#262629] px-3.5 text-[13px] font-medium text-[#f5f5f7] transition-colors hover:bg-[#303034]"
+          >
+            <span>Card Themes</span>
+            <span className="truncate pl-3 text-[12px] font-normal text-[#98989f]">
+              {getCardThemeDefinition(cardTheme).name} · {getThemePalette(cardTheme, cardThemeColors[cardTheme]).name}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={workspaceActions.onOpenDesktopLayouts}
+            className="col-span-2 flex min-h-[40px] items-center justify-between rounded-xl border border-white/[0.08] bg-[#262629] px-3.5 text-[13px] font-medium text-[#f5f5f7] transition-colors hover:bg-[#303034]"
+          >
+            <span>Desktop Layouts</span>
+            <span className="truncate pl-3 text-[12px] font-normal text-[#98989f]">
+              {isDesktop
+                ? getDesktopLayoutDefinition(desktopLayout).name
+                : `${getDesktopLayoutDefinition(desktopLayout).name} · Desktop only`}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={workspaceActions.onOpenStorageViewer}
+            className="col-span-2 flex min-h-[40px] items-center justify-center rounded-xl border border-white/[0.08] bg-[#262629] px-3 text-[13px] font-medium text-[#f5f5f7] transition-colors hover:bg-[#303034]"
+          >
+            IndexedDB viewer
+          </button>
+          <button
+            type="button"
+            onClick={workspaceActions.onOpenClearConfirm}
+            className="col-span-2 flex min-h-[40px] items-center justify-center rounded-xl border border-[#ff453a]/25 bg-[#ff453a]/10 px-3 text-[13px] font-medium text-[#ff857e] transition-colors hover:bg-[#ff453a]/18"
+          >
+            Clear library
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  const isDetailScreen = screen.name === "card" || screen.name === "preset";
+  const useCustomDesktopShell = !isDetailScreen && activeDesktopLayout !== "default";
+
   return (
     <ErrorBoundary>
       <div
         className={`fixed inset-0 flex h-full w-full flex-col overflow-hidden text-fg ${
-          dockMode ? "bg-[#111113]" : "bg-bg"
+          dockMode || useCustomDesktopShell ? "bg-[#111113]" : "bg-bg"
         }`}
       >
-        <div
-          className={`min-h-0 w-full flex-1 overflow-x-hidden overscroll-contain [touch-action:pan-y] ${
-            screen.name === "presets" ? "overflow-y-hidden" : "overflow-y-auto"
-          }`}
-        >
-          {screen.name === "card" ? <CardDetail id={screen.id} /> : null}
-          {screen.name === "preset" ? <PresetDetailView id={screen.id} /> : null}
-          {dockMode || screen.name === "presets" ? <Library slideDir={slideDir} /> : null}
-        </div>
-        {dockMode ? (
-          <VaultDock
-            activeMode={dockMode}
-            pageNumber={dockMode === "vault" ? 1 : dockMode === "blank" ? 2 : null}
-            pageLabel={dockMode === "vault" ? "Main Page" : dockMode === "blank" ? "Folder Category" : null}
-            canPrev={dockMode !== "vault"}
-            canNext={dockMode !== "blank"}
-            onPrev={() => navigateCarousel("prev")}
-            onNext={() => navigateCarousel("next")}
+        {isDetailScreen ? (
+          <div className="min-h-0 w-full flex-1 overflow-x-hidden overflow-y-auto overscroll-contain [touch-action:pan-y]">
+            {screen.name === "card" ? <CardDetail id={screen.id} /> : null}
+            {screen.name === "preset" ? <PresetDetailView id={screen.id} /> : null}
+          </div>
+        ) : useCustomDesktopShell ? (
+          <DesktopShell
+            layout={activeDesktopLayout as Exclude<typeof activeDesktopLayout, "default">}
+            mode={workspaceMode}
+            drawerMenu={sharedDrawerMenu}
+            drawerOpen={menu}
+            setDrawerOpen={setMenu}
+            actions={workspaceActions}
+          >
+            <Library slideDir={slideDir} hidePresetsHeader={true} />
+          </DesktopShell>
+        ) : (
+          <>
+            <div
+              className={`min-h-0 w-full flex-1 overflow-x-hidden overscroll-contain [touch-action:pan-y] ${
+                screen.name === "presets" ? "overflow-y-hidden" : "overflow-y-auto"
+              }`}
+            >
+              <Library slideDir={slideDir} />
+            </div>
+            {dockMode ? (
+              <VaultDock
+                activeMode={dockMode}
+                menu={menu}
+                setMenu={setMenu}
+                drawerMenu={sharedDrawerMenu}
+                pageNumber={dockMode === "vault" ? 1 : dockMode === "blank" ? 2 : null}
+                pageLabel={dockMode === "vault" ? "Main Page" : dockMode === "blank" ? "Folder Category" : null}
+                canPrev={dockMode !== "vault"}
+                canNext={dockMode !== "blank"}
+                onPrev={() => navigateCarousel("prev")}
+                onNext={() => navigateCarousel("next")}
+              />
+            ) : null}
+          </>
+        )}
+
+        {/* Shared Overlays available across default & every desktop layout */}
+        {importing ? <ImportDialog onClose={() => setImporting(false)} /> : null}
+        {exporting ? (
+          <LibraryExportDialog
+            activeMode={dialogActiveMode}
+            activeFolderId={exporting.folderId}
+            onClose={() => setExporting(null)}
           />
         ) : null}
+        {driveDialog ? (
+          <GoogleDriveBackupDialog
+            initialTab={driveDialog.tab}
+            activeMode={dialogActiveMode}
+            activeFolderId={driveDialog.folderId}
+            onClose={() => setDriveDialog(null)}
+          />
+        ) : null}
+        {themesOpen ? <CardThemesPage onClose={() => setThemesOpen(false)} /> : null}
+        {desktopLayoutsOpen ? <DesktopLayoutsPage onClose={() => setDesktopLayoutsOpen(false)} /> : null}
+        {storageViewerOpen ? <IndexedDbViewerDialog onClose={() => setStorageViewerOpen(false)} /> : null}
+        {confirmClear ? (
+          <Confirm
+            title="Clear the whole library?"
+            body="Imported cards, handmade cards, and their images are removed from this browser. Created presets stay."
+            confirmLabel="Clear library"
+            onCancel={() => setConfirmClear(false)}
+            onConfirm={() => {
+              setConfirmClear(false);
+              void clearLibrary();
+            }}
+          />
+        ) : null}
+
         {notice ? (
           <p
             role="status"
@@ -105,7 +401,13 @@ export function VaultApp() {
   );
 }
 
-function Library({ slideDir }: { slideDir: "prev" | "next" | null }) {
+function Library({
+  slideDir,
+  hidePresetsHeader = false,
+}: {
+  slideDir: "prev" | "next" | null;
+  hidePresetsHeader?: boolean;
+}) {
   const screen = useVault((s) => s.screen);
   const setScreen = useVault((s) => s.setScreen);
   const folderId = useVault((s) => s.folderId);
@@ -127,7 +429,7 @@ function Library({ slideDir }: { slideDir: "prev" | "next" | null }) {
           : "app-shell min-h-0 px-5 pt-5 pb-6 sm:px-7"
       }`}
     >
-      {mode === "presets" ? (
+      {mode === "presets" && !hidePresetsHeader ? (
         <header className="app-header hidden items-center justify-end gap-3 border-b border-line pb-4 lg:flex">
           <div className="flex shrink-0 gap-1" role="tablist">
             <Tab active={false} onClick={() => setScreen({ name: "vault" })}>
@@ -220,6 +522,7 @@ function VaultGrid({ favoritesOnly = false }: { favoritesOnly?: boolean }) {
           <button
             key={item.id}
             type="button"
+            data-card-id={item.id}
             onClick={() => (selectMode ? toggleSelected(item.id) : setScreen({ name: "card", id: item.id }))}
             {...depthHandlers}
             className={`row card-depth relative${item.fromPreset ? " is-from-preset" : ""}${isSelected ? " bg-surface ring-2 ring-inset ring-[#0a84ff]/80" : ""}${selectMode && !grid ? " is-select-list" : ""}`}
@@ -280,6 +583,9 @@ function Thumb({ item }: { item: VaultItem }) {
 
 function VaultDock({
   activeMode,
+  menu,
+  setMenu,
+  drawerMenu,
   pageNumber,
   pageLabel,
   canPrev,
@@ -288,6 +594,9 @@ function VaultDock({
   onNext,
 }: {
   activeMode: "vault" | "favorites" | "blank";
+  menu: boolean;
+  setMenu: (open: boolean | ((prev: boolean) => boolean)) => void;
+  drawerMenu: ReactNode;
   pageNumber: number | null;
   pageLabel: string | null;
   canPrev: boolean;
@@ -295,35 +604,10 @@ function VaultDock({
   onPrev: () => void;
   onNext: () => void;
 }) {
-  const favoritesActive = activeMode === "favorites";
-  const setScreen = useVault((s) => s.setScreen);
-  const toggleSelect = useVault((s) => s.toggleSelect);
-  const selectMode = useVault((s) => s.selectMode);
-  const clearLibrary = useVault((s) => s.clearLibrary);
-  const toggleGrid = useVault((s) => s.toggleLayout);
-  const grid = useVault((s) => !!s.layouts.library);
-  const { theme: cardTheme, colors: cardThemeColors } = useCardThemeState();
-  const [importing, setImporting] = useState(false);
-  const [exporting, setExporting] = useState<{ folderId: string | null } | null>(null);
-  const [driveDialog, setDriveDialog] = useState<{ tab: DriveDialogTab; folderId: string | null } | null>(null);
-  const [confirmClear, setConfirmClear] = useState(false);
-  const [storageViewerOpen, setStorageViewerOpen] = useState(false);
-  const [themesOpen, setThemesOpen] = useState(false);
-  const [menu, setMenu] = useState(false);
   const [openFolderId, setOpenFolderId] = useState<string | null>(() =>
     activeMode === "blank" ? getActiveLibraryFolderId() : null,
   );
   const closeMenu = () => setMenu(false);
-
-  useEffect(() => {
-    window.dispatchEvent(new CustomEvent("vault-drawer-toggled", { detail: { open: menu } }));
-  }, [menu]);
-
-  useEffect(() => {
-    return () => {
-      window.dispatchEvent(new CustomEvent("vault-drawer-toggled", { detail: { open: false } }));
-    };
-  }, []);
 
   useEffect(() => {
     setOpenFolderId(activeMode === "blank" ? getActiveLibraryFolderId() : null);
@@ -362,167 +646,7 @@ function VaultDock({
           onClose={closeMenu}
           pageNumber={hidePageIndicator ? null : pageNumber}
           pageLabel={hidePageIndicator ? null : pageLabel}
-          menu={
-            <div className="mx-auto w-full max-w-2xl space-y-3">
-              <div aria-hidden="true" className="mx-auto h-1 w-9 rounded-full bg-white/20" />
-
-              {/* Navigation: Library | Presets | Favorites */}
-              <div>
-                <p className="mb-1.5 px-1 text-[10.5px] font-medium uppercase tracking-[0.14em] text-[#8e8e93]">
-                  Navigate
-                </p>
-                <div className="grid grid-cols-3 gap-1.5" role="tablist">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeMode === "vault"}
-                    onClick={() => {
-                      closeMenu();
-                      if (activeMode !== "vault") setScreen({ name: "vault" });
-                    }}
-                    className={`h-10 rounded-xl border text-[13px] font-semibold transition-colors ${
-                      activeMode === "vault"
-                        ? "border-[#0a84ff]/45 bg-[#0a84ff]/16 text-white"
-                        : "border-white/[0.08] bg-[#262629] text-[#c7c7cc] hover:bg-[#303034] hover:text-white"
-                    }`}
-                  >
-                    Library
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={false}
-                    onClick={() => {
-                      closeMenu();
-                      setScreen({ name: "presets" });
-                    }}
-                    className="h-10 rounded-xl border border-white/[0.08] bg-[#262629] text-[13px] font-semibold text-[#c7c7cc] transition-colors hover:bg-[#303034] hover:text-white"
-                  >
-                    Presets
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={favoritesActive}
-                    onClick={() => {
-                      closeMenu();
-                      setScreen({ name: favoritesActive ? "vault" : "favorites" });
-                    }}
-                    className={`inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border text-[13px] font-semibold transition-colors ${
-                      favoritesActive
-                        ? "border-[#0a84ff]/45 bg-[#0a84ff]/16 text-white"
-                        : "border-white/[0.08] bg-[#262629] text-[#c7c7cc] hover:bg-[#303034] hover:text-white"
-                    }`}
-                  >
-                    <Star className={`size-3.5 shrink-0${favoritesActive ? " fill-current text-[#f5c542]" : ""}`} />
-                    <span>Favorites</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Google Drive JSON Backup & Restore */}
-              <GoogleDriveDrawerSection
-                activeMode={activeMode}
-                activeFolderId={activeMode === "blank" ? getActiveLibraryFolderId() : null}
-                onCloseDrawer={closeMenu}
-                onOpenManager={(tab) =>
-                  setDriveDialog({
-                    tab,
-                    folderId: activeMode === "blank" ? getActiveLibraryFolderId() : null,
-                  })
-                }
-              />
-
-              {/* Options Grid */}
-              <div>
-                <p className="mb-1.5 px-1 text-[10.5px] font-medium uppercase tracking-[0.14em] text-[#8e8e93]">
-                  Options
-                </p>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      closeMenu();
-                      setImporting(true);
-                    }}
-                    className="flex min-h-[40px] items-center justify-center rounded-xl border border-white/[0.08] bg-[#262629] px-3 text-[13px] font-medium text-[#f5f5f7] transition-colors hover:bg-[#303034]"
-                  >
-                    Import
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      closeMenu();
-                      setExporting({
-                        folderId: activeMode === "blank" ? getActiveLibraryFolderId() : null,
-                      });
-                    }}
-                    className="flex min-h-[40px] items-center justify-center rounded-xl border border-white/[0.08] bg-[#262629] px-3 text-[13px] font-medium text-[#f5f5f7] transition-colors hover:bg-[#303034]"
-                  >
-                    Export
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => toggleGrid("library")}
-                    className={`flex min-h-[40px] items-center justify-center rounded-xl border px-3 text-[13px] font-medium transition-colors ${
-                      grid
-                        ? "border-[#0a84ff]/45 bg-[#0a84ff]/16 text-[#70b8ff]"
-                        : "border-white/[0.08] bg-[#262629] text-[#f5f5f7] hover:bg-[#303034]"
-                    }`}
-                  >
-                    Grid view
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      toggleSelect();
-                      closeMenu();
-                    }}
-                    className={`flex min-h-[40px] items-center justify-center rounded-xl border px-3 text-[13px] font-medium transition-colors ${
-                      selectMode
-                        ? "border-[#0a84ff]/45 bg-[#0a84ff]/16 text-[#70b8ff]"
-                        : "border-white/[0.08] bg-[#262629] text-[#f5f5f7] hover:bg-[#303034]"
-                    }`}
-                  >
-                    Select
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      closeMenu();
-                      setThemesOpen(true);
-                    }}
-                    className="col-span-2 flex min-h-[40px] items-center justify-between rounded-xl border border-white/[0.08] bg-[#262629] px-3.5 text-[13px] font-medium text-[#f5f5f7] transition-colors hover:bg-[#303034]"
-                  >
-                    <span>Card Themes</span>
-                    <span className="truncate pl-3 text-[12px] font-normal text-[#98989f]">
-                      {getCardThemeDefinition(cardTheme).name} · {getThemePalette(cardTheme, cardThemeColors[cardTheme]).name}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      closeMenu();
-                      setStorageViewerOpen(true);
-                    }}
-                    className="col-span-2 flex min-h-[40px] items-center justify-center rounded-xl border border-white/[0.08] bg-[#262629] px-3 text-[13px] font-medium text-[#f5f5f7] transition-colors hover:bg-[#303034]"
-                  >
-                    IndexedDB viewer
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      closeMenu();
-                      setConfirmClear(true);
-                    }}
-                    className="col-span-2 flex min-h-[40px] items-center justify-center rounded-xl border border-[#ff453a]/25 bg-[#ff453a]/10 px-3 text-[13px] font-medium text-[#ff857e] transition-colors hover:bg-[#ff453a]/18"
-                  >
-                    Clear library
-                  </button>
-                </div>
-              </div>
-            </div>
-          }
+          menu={drawerMenu}
           bar={
             <>
               <button
@@ -563,36 +687,6 @@ function VaultDock({
             </>
           }
         />
-        {importing ? <ImportDialog onClose={() => setImporting(false)} /> : null}
-        {exporting ? (
-          <LibraryExportDialog
-            activeMode={activeMode}
-            activeFolderId={exporting.folderId}
-            onClose={() => setExporting(null)}
-          />
-        ) : null}
-        {driveDialog ? (
-          <GoogleDriveBackupDialog
-            initialTab={driveDialog.tab}
-            activeMode={activeMode}
-            activeFolderId={driveDialog.folderId}
-            onClose={() => setDriveDialog(null)}
-          />
-        ) : null}
-        {themesOpen ? <CardThemesPage onClose={() => setThemesOpen(false)} /> : null}
-        {storageViewerOpen ? <IndexedDbViewerDialog onClose={() => setStorageViewerOpen(false)} /> : null}
-        {confirmClear ? (
-          <Confirm
-            title="Clear the whole library?"
-            body="Imported cards, handmade cards, and their images are removed from this browser. Created presets stay."
-            confirmLabel="Clear library"
-            onCancel={() => setConfirmClear(false)}
-            onConfirm={() => {
-              setConfirmClear(false);
-              void clearLibrary();
-            }}
-          />
-        ) : null}
       </footer>
     </>
   );
