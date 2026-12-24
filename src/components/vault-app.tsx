@@ -76,6 +76,7 @@ export function VaultApp() {
           <VaultDock
             activeMode={dockMode}
             pageNumber={dockMode === "vault" ? 1 : dockMode === "blank" ? 2 : null}
+            pageLabel={dockMode === "vault" ? "Main Page" : dockMode === "blank" ? "Folder Category" : null}
             canPrev={dockMode !== "vault"}
             canNext={dockMode !== "blank"}
             onPrev={() => navigateCarousel("prev")}
@@ -507,6 +508,7 @@ function Thumb({ item }: { item: VaultItem }) {
 function VaultDock({
   activeMode,
   pageNumber,
+  pageLabel,
   canPrev,
   canNext,
   onPrev,
@@ -514,6 +516,7 @@ function VaultDock({
 }: {
   activeMode: "vault" | "favorites" | "blank";
   pageNumber: number | null;
+  pageLabel: string | null;
   canPrev: boolean;
   canNext: boolean;
   onPrev: () => void;
@@ -551,6 +554,7 @@ function VaultDock({
           open={menu}
           onClose={closeMenu}
           pageNumber={pageNumber}
+          pageLabel={pageLabel}
           menu={
             <div className="mx-auto w-full max-w-2xl space-y-3">
               <div aria-hidden="true" className="mx-auto h-1 w-9 rounded-full bg-white/20" />
@@ -762,12 +766,14 @@ function DockShell({
   open,
   onClose,
   pageNumber,
+  pageLabel,
   menu,
   bar,
 }: {
   open: boolean;
   onClose: () => void;
   pageNumber: number | null;
+  pageLabel: string | null;
   menu: ReactNode;
   bar: ReactNode;
 }) {
@@ -783,10 +789,16 @@ function DockShell({
     <div className="dock-anchor w-full">
       {pageNumber !== null ? (
         <span
-          aria-label={`Page ${pageNumber}`}
-          className="pointer-events-none absolute bottom-[calc(100%+8px)] left-4 z-0 select-none text-[11px] font-medium tabular-nums text-[#8e8e93]/80"
+          aria-label={pageLabel ? `Page ${pageNumber}, ${pageLabel}` : `Page ${pageNumber}`}
+          className="pointer-events-none absolute bottom-[calc(100%+8px)] left-4 z-0 inline-flex select-none items-center gap-1.5 text-[11px] font-medium text-[#8e8e93]/85"
         >
-          {pageNumber}
+          <span className="tabular-nums">{pageNumber}</span>
+          {pageLabel ? (
+            <>
+              <span aria-hidden="true" className="h-2.5 w-px bg-white/20" />
+              <span>{pageLabel}</span>
+            </>
+          ) : null}
         </span>
       ) : null}
       <LibrarySelectPill />
