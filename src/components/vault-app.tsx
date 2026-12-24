@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { getBlob, isImageOrMp4, isVideoMime, videoPosterBlob } from "@/lib/vault/db";
+import { isImageOrMp4, isVideoMime, videoPosterBlob } from "@/lib/vault/db";
+import {
+  useCulledBlobUrl,
+  useFullscreenMediaCover,
+  useMediaInView,
+  usePageVisible,
+  useVideoRelease,
+} from "@/lib/vault/media-culling";
 import { allCards, useVault, visibleVaultCards } from "@/lib/vault/store";
 import { cardDepthHandlers } from "@/lib/vault/use-card-depth";
 import type { VaultItem } from "@/lib/vault/types";
@@ -441,32 +448,17 @@ function VaultGrid({ favoritesOnly = false }: { favoritesOnly?: boolean }) {
 }
 
 function Thumb({ item }: { item: VaultItem }) {
-  const [url, setUrl] = useState<string | null>(null);
+  const thumbRef = useRef<HTMLSpanElement>(null);
   const media = item.images[0];
   const isVideo = isVideoMime(media?.mimeType);
   const key = isVideo ? media?.posterKey : media?.cacheKey;
-  useEffect(() => {
-    if (!key) {
-      setUrl(null);
-      return;
-    }
-    let alive = true;
-    let objectUrl = "";
-    void getBlob(key).then((blob) => {
-      if (!blob || !alive) return;
-      objectUrl = URL.createObjectURL(blob);
-      setUrl(objectUrl);
-    });
-    return () => {
-      alive = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [key]);
+  const inView = useMediaInView(thumbRef, { enabled: Boolean(key) });
+  const url = useCulledBlobUrl(key, inView);
   return (
     <>
-      <span className="thumb card-depth-media relative">
+      <span ref={thumbRef} className="thumb card-depth-media relative">
         {url ? (
-          <img src={url} alt="" loading="lazy" decoding="async" />
+          <img src={url} alt="" decoding="async" />
         ) : (
           <span className="preset-image-placeholder">
             {isVideo ? <Film aria-hidden="true" /> : <ImageIcon aria-hidden="true" />}
@@ -1178,8 +1170,6 @@ function CardDetail({ id }: { id: string }) {
   const [title, setTitle] = useState(item?.name ?? "");
   const [prompt, setPrompt] = useState(item?.prompt ?? "");
   const [hookedPrompts, setHookedPrompts] = useState(item?.hookedPrompts ?? "");
-  const [url, setUrl] = useState<string | null>(null);
-  const [posterUrl, setPosterUrl] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -1191,6 +1181,8 @@ function CardDetail({ id }: { id: string }) {
   const [hookedExpanded, setHookedExpanded] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const mediaFrameRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const fullscreenTextareaRef = useRef<HTMLTextAreaElement>(null);
   const hookedTextareaRef = useRef<HTMLTextAreaElement>(null);
   const copiedTimerRef = useRef<number | null>(null);
@@ -1200,6 +1192,15 @@ function CardDetail({ id }: { id: string }) {
   const activeImage = item?.images[0] ?? null;
   const isVideo = isVideoMime(activeImage?.mimeType);
   const hasHookedPrompts = hookedPrompts.trim().length > 0;
+  const pageVisible = usePageVisible();
+  useFullscreenMediaCover(lightboxOpen);
+  const mediaInView = useMediaInView(mediaFrameRef, {
+    enabled: Boolean(activeImage?.cacheKey),
+    allowOverFullscreen: lightboxOpen,
+  });
+  const url = useCulledBlobUrl(activeImage?.cacheKey, mediaInView || (lightboxOpen && pageVisible));
+  const posterUrl = useCulledBlobUrl(activeImage?.posterKey, mediaInView && isVideo);
+  useVideoRelease(videoRef, isVideo ? url : null);
 
   useEffect(() => {
     setTitle(item?.name ?? "");
@@ -1212,38 +1213,6 @@ function CardDetail({ id }: { id: string }) {
   useEffect(() => {
     setHookedPrompts(item?.hookedPrompts ?? "");
   }, [item?.hookedPrompts, item?.id]);
-
-  useEffect(() => {
-    const key = activeImage?.cacheKey;
-    const posterKey = activeImage?.posterKey;
-    if (!key) {
-      setUrl(null);
-      setPosterUrl(null);
-      return;
-    }
-    let objectUrl = "";
-    let nextPosterUrl = "";
-    let alive = true;
-    void getBlob(key).then((blob) => {
-      if (!blob || !alive) return;
-      objectUrl = URL.createObjectURL(blob);
-      setUrl(objectUrl);
-    });
-    if (posterKey) {
-      void getBlob(posterKey).then((blob) => {
-        if (!blob || !alive) return;
-        nextPosterUrl = URL.createObjectURL(blob);
-        setPosterUrl(nextPosterUrl);
-      });
-    } else {
-      setPosterUrl(null);
-    }
-    return () => {
-      alive = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-      if (nextPosterUrl) URL.revokeObjectURL(nextPosterUrl);
-    };
-  }, [activeImage?.cacheKey, activeImage?.posterKey]);
 
   useEffect(() => {
     if (!promptExpanded) return;
@@ -1514,10 +1483,11 @@ function CardDetail({ id }: { id: string }) {
                     : "border-dashed border-white/[0.16] bg-[#1c1c1e] hover:border-white/[0.28] hover:bg-[#222225]"
               }`}
             >
-              <div className="relative h-56 lg:h-80">
+              <div ref={mediaFrameRef} className="relative h-56 lg:h-80">
                 {activeImage && url && isVideo ? (
                   <div className="flex h-full w-full items-center justify-center p-2">
                     <video
+                      ref={videoRef}
                       src={url}
                       poster={posterUrl || undefined}
                       controls
@@ -1538,6 +1508,7 @@ function CardDetail({ id }: { id: string }) {
                       <img
                         src={url}
                         alt=""
+                        decoding="async"
                         className="h-full w-full rounded-xl object-contain"
                       />
                     </button>
@@ -1552,7 +1523,7 @@ function CardDetail({ id }: { id: string }) {
                   </div>
                 ) : activeImage ? (
                   <div className="grid h-full w-full place-items-center text-sm text-[#8e8e93]">
-                    {isVideo ? "Loading video…" : "Loading image…"}
+                    {mediaInView ? (isVideo ? "Loading video…" : "Loading image…") : null}
                   </div>
                 ) : (
                   <button

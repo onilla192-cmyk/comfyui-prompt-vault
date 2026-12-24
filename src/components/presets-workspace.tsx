@@ -40,6 +40,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { CulledImage } from "@/lib/vault/media-culling";
 import { useVault } from "@/lib/vault/store";
 import { cardDepthHandlers } from "@/lib/vault/use-card-depth";
 import type { Folder, Preset, PresetTag, Thumbnail } from "@/lib/vault/types";
@@ -2144,12 +2145,12 @@ function PresetGridCard({
         className="relative aspect-square w-full cursor-pointer overflow-hidden bg-[#151517] text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0a84ff] sm:aspect-[4/3]"
       >
         {shot ? (
-          <img
+          <CulledImage
             src={shot}
             alt={preset.title}
-            loading="lazy"
-            decoding="async"
+            wrapperClassName="block h-full w-full"
             className="card-depth-media h-full w-full scale-[1.04] object-cover"
+            fallback={<span className="block h-full w-full bg-[#151517]" aria-hidden="true" />}
           />
         ) : (
           <div className="flex h-full w-full flex-col justify-between bg-[#171719] p-3 sm:p-4">
@@ -2409,7 +2410,13 @@ function PresetListRow({
         className="relative size-12 shrink-0 overflow-hidden rounded-lg border border-white/[0.08] bg-[#151517]"
       >
         {shot ? (
-          <img src={shot} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
+          <CulledImage
+            src={shot}
+            alt=""
+            wrapperClassName="block h-full w-full"
+            className="h-full w-full object-cover"
+            fallback={<span className="block h-full w-full bg-[#151517]" aria-hidden="true" />}
+          />
         ) : (
           <span className="grid h-full w-full place-items-center text-[#7c7c82]">
             <FileText className="size-4" />
@@ -2864,9 +2871,11 @@ function PresetEditorModal({
             }`}
           >
             {thumb ? (
-              <img
+              <CulledImage
                 src={thumb.posterDataUrl || thumb.dataUrl}
                 alt="Reference preview"
+                allowOverFullscreen
+                wrapperClassName="flex max-h-56 w-full items-center justify-center md:max-h-64"
                 className="max-h-56 w-auto rounded-lg object-contain md:max-h-64"
               />
             ) : (

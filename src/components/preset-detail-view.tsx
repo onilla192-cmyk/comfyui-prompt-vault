@@ -27,6 +27,7 @@ import {
   X,
 } from "lucide-react";
 import { downloadJson } from "@/lib/vault/db";
+import { useFullscreenMediaCover, useMediaInView, usePageVisible, useVideoRelease } from "@/lib/vault/media-culling";
 import { useVault } from "@/lib/vault/store";
 import type { Folder, PresetTag } from "@/lib/vault/types";
 
@@ -130,10 +131,27 @@ export function PresetDetailView({ id }: { id: string }) {
   const copiedTimerRef = useRef<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
+  const mediaFrameRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const lastMediaHeightRef = useRef<number>(220);
 
   const media = preset?.thumbnail;
   const poster = media?.posterDataUrl || (media?.type.startsWith("image/") ? media.dataUrl : "");
   const isVideo = media?.type === "video/mp4";
+  const pageVisible = usePageVisible();
+  useFullscreenMediaCover(lightboxOpen);
+  const mediaInView = useMediaInView(mediaFrameRef, {
+    enabled: Boolean(media || poster),
+    allowOverFullscreen: lightboxOpen,
+  });
+  useVideoRelease(videoRef, mediaInView && isVideo && media ? media.dataUrl : null);
+  useEffect(() => {
+    if (!mediaInView) return;
+    const el = mediaFrameRef.current;
+    if (el && el.offsetHeight > 0) {
+      lastMediaHeightRef.current = el.offsetHeight;
+    }
+  });
 
   useEffect(() => {
     setPrompt(preset?.prompt ?? "");
@@ -509,37 +527,47 @@ export function PresetDetailView({ id }: { id: string }) {
                 draggingMedia ? "border-[#0a84ff] ring-2 ring-[#0a84ff]/30" : "border-white/[0.09]"
               }`}
             >
-              <div className="relative flex items-center justify-center bg-[#121214]">
+              <div ref={mediaFrameRef} className="relative flex min-h-[180px] items-center justify-center bg-[#121214]">
                 {isVideo && media ? (
-                  <video
-                    src={media.dataUrl}
-                    poster={poster || undefined}
-                    controls
-                    loop
-                    playsInline
-                    className="block max-h-[44vh] w-full object-contain lg:max-h-[64vh]"
-                  />
+                  mediaInView ? (
+                    <video
+                      ref={videoRef}
+                      src={media.dataUrl}
+                      poster={poster || undefined}
+                      controls
+                      loop
+                      playsInline
+                      className="block max-h-[44vh] w-full object-contain lg:max-h-[64vh]"
+                    />
+                  ) : (
+                    <div className="w-full" style={{ height: `${lastMediaHeightRef.current}px` }} aria-hidden="true" />
+                  )
                 ) : poster ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setLightboxOpen(true)}
-                      className="group relative block w-full cursor-zoom-in focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0a84ff]"
-                      aria-label="Inspect full-size image"
-                    >
-                      <img
-                        src={poster}
-                        alt={activePreset.title}
-                        width={media?.width || undefined}
-                        height={media?.height || undefined}
-                        className="mx-auto block max-h-[44vh] w-full object-contain lg:max-h-[64vh]"
-                      />
-                      <span className="absolute right-3 bottom-3 inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/15 bg-black/70 px-2.5 text-xs font-medium text-[#f5f5f7] backdrop-blur-sm transition-opacity sm:opacity-0 sm:group-hover:opacity-100">
-                        <Maximize2 className="size-3.5" />
-                        <span>Inspect</span>
-                      </span>
-                    </button>
-                  </>
+                  mediaInView ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setLightboxOpen(true)}
+                        className="group relative block w-full cursor-zoom-in focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0a84ff]"
+                        aria-label="Inspect full-size image"
+                      >
+                        <img
+                          src={poster}
+                          alt={activePreset.title}
+                          width={media?.width || undefined}
+                          height={media?.height || undefined}
+                          decoding="async"
+                          className="mx-auto block max-h-[44vh] w-full object-contain lg:max-h-[64vh]"
+                        />
+                        <span className="absolute right-3 bottom-3 inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/15 bg-black/70 px-2.5 text-xs font-medium text-[#f5f5f7] backdrop-blur-sm transition-opacity sm:opacity-0 sm:group-hover:opacity-100">
+                          <Maximize2 className="size-3.5" />
+                          <span>Inspect</span>
+                        </span>
+                      </button>
+                    </>
+                  ) : (
+                    <div className="w-full" style={{ height: `${lastMediaHeightRef.current}px` }} aria-hidden="true" />
+                  )
                 ) : (
                   <label className="flex min-h-[180px] w-full cursor-pointer flex-col items-center justify-center gap-2 px-6 py-10 text-center transition-colors hover:bg-white/[0.02] lg:min-h-[280px]">
                     <div className="grid size-11 place-items-center rounded-xl border border-white/[0.08] bg-[#242426] text-[#8e8e93]">
@@ -819,12 +847,15 @@ export function PresetDetailView({ id }: { id: string }) {
               <X className="size-5" />
             </button>
           </div>
-          <img
-            src={poster}
-            alt={activePreset.title}
-            onClick={(event) => event.stopPropagation()}
-            className="max-h-[86dvh] max-w-[94vw] rounded-xl object-contain shadow-2xl"
-          />
+          {pageVisible ? (
+            <img
+              src={poster}
+              alt={activePreset.title}
+              decoding="async"
+              onClick={(event) => event.stopPropagation()}
+              className="max-h-[86dvh] max-w-[94vw] rounded-xl object-contain shadow-2xl"
+            />
+          ) : null}
         </div>
       ) : null}
 

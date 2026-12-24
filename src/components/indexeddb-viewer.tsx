@@ -10,6 +10,7 @@ import {
   Search,
   Star,
 } from "lucide-react";
+import { useFullscreenMediaCover, useMediaInView } from "@/lib/vault/media-culling";
 import {
   BLOB_STORE,
   DATASET_KEY,
@@ -259,15 +260,25 @@ function CopyButton({ text, label = "Copy JSON" }: { text: string; label?: strin
 }
 
 function BlobPreview({ blob }: { blob: Blob }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const isImage = blob.type.startsWith("image/");
+  const inView = useMediaInView(ref, { enabled: isImage, allowOverFullscreen: true });
   const [url, setUrl] = useState<string | null>(null);
+
   useEffect(() => {
-    if (!blob.type.startsWith("image/")) return;
+    if (!isImage || !inView) {
+      setUrl(null);
+      return;
+    }
     const objectUrl = URL.createObjectURL(blob);
     setUrl(objectUrl);
-    return () => URL.revokeObjectURL(objectUrl);
-  }, [blob]);
+    return () => {
+      URL.revokeObjectURL(objectUrl);
+      setUrl(null);
+    };
+  }, [blob, isImage, inView]);
 
-  if (!blob.type.startsWith("image/") || !url) {
+  if (!isImage) {
     return (
       <p className="text-xs text-[#98989f]">
         Binary data ({blob.type || "unknown type"} · {formatBytes(blob.size)})
@@ -275,15 +286,21 @@ function BlobPreview({ blob }: { blob: Blob }) {
     );
   }
   return (
-    <img
-      src={url}
-      alt="Stored media preview"
-      className="max-h-64 w-auto rounded-lg bg-[#111113] object-contain"
-    />
+    <div ref={ref} className="min-h-24">
+      {url ? (
+        <img
+          src={url}
+          alt="Stored media preview"
+          decoding="async"
+          className="max-h-64 w-auto rounded-lg bg-[#111113] object-contain"
+        />
+      ) : null}
+    </div>
   );
 }
 
 export function IndexedDbViewerDialog({ onClose }: { onClose: () => void }) {
+  useFullscreenMediaCover(true);
   const [tab, setTab] = useState<ViewerTab>("cards");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);

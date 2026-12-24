@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AlertCircle, Check, Cloud, LogOut, RefreshCw, Trash2, X } from "lucide-react";
 import { safeAvatarUrl } from "@/lib/firebase";
+import { CulledImage } from "@/lib/vault/media-culling";
 import { useVault } from "@/lib/vault/store";
 
 function formatSyncTime(timestamp: number | null): string {
@@ -35,12 +36,21 @@ export function CloudAvatar({
 
   if (safeUrl && !broken) {
     return (
-      <img
+      <CulledImage
         src={safeUrl}
         alt={name || "Google account"}
         referrerPolicy="no-referrer"
         onError={() => setBroken(true)}
-        className={`${sizeClass} shrink-0 rounded-full border border-white/15 object-cover`}
+        wrapperClassName={`${sizeClass} shrink-0 overflow-hidden rounded-full border border-white/15`}
+        className="h-full w-full object-cover"
+        fallback={
+          <span
+            aria-hidden="true"
+            className="grid h-full w-full place-items-center bg-[#0a84ff]/25 font-semibold text-[#e5e5ea]"
+          >
+            {initial}
+          </span>
+        }
       />
     );
   }
