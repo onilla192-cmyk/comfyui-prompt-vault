@@ -15,6 +15,7 @@ import { ArrowLeft, Check, ChevronLeft, ChevronRight, Cloud, Copy, Download, Fil
 import { CloudAccountMenuSection, CloudAvatar } from "./cloud-account-menu";
 import { ErrorBoundary } from "./error-boundary";
 import { IndexedDbViewerDialog } from "./indexeddb-viewer";
+import { LibraryFoldersView } from "./library-folders";
 import { PresetDetailView } from "./preset-detail-view";
 import { PresetsWorkspace } from "./presets-workspace";
 
@@ -315,7 +316,12 @@ function Library() {
           }`}
         >
           {mode === "blank" ? (
-            <section aria-label="Blank page" className="min-h-full w-full flex-1" />
+            <LibraryFoldersView
+              renderThumb={(item) => <Thumb item={item} />}
+              renderCreateCard={({ onClose, onCreated }) => (
+                <CreateCard onClose={onClose} onCreated={onCreated} />
+              )}
+            />
           ) : (
             <VaultGrid favoritesOnly={mode === "favorites"} />
           )}
@@ -324,6 +330,7 @@ function Library() {
       {mode === "presets" ? null : (
         <VaultDock
           activeMode={mode}
+          pageNumber={mode === "vault" ? 1 : mode === "blank" ? 2 : null}
           canPrev={mode !== "vault"}
           canNext={mode !== "blank"}
           onPrev={() => navigateCarousel("prev")}
@@ -480,12 +487,14 @@ function Thumb({ item }: { item: VaultItem }) {
 
 function VaultDock({
   activeMode,
+  pageNumber,
   canPrev,
   canNext,
   onPrev,
   onNext,
 }: {
   activeMode: "vault" | "favorites" | "blank";
+  pageNumber: number | null;
   canPrev: boolean;
   canNext: boolean;
   onPrev: () => void;
@@ -524,6 +533,7 @@ function VaultDock({
         <DockShell
           open={menu}
           onClose={closeMenu}
+          pageNumber={pageNumber}
           menu={
             <div className="mx-auto w-full max-w-2xl space-y-3">
               <div aria-hidden="true" className="mx-auto h-1 w-9 rounded-full bg-white/20" />
@@ -742,7 +752,19 @@ function VaultDock({
   );
 }
 
-function DockShell({ open, onClose, menu, bar }: { open: boolean; onClose: () => void; menu: ReactNode; bar: ReactNode }) {
+function DockShell({
+  open,
+  onClose,
+  pageNumber,
+  menu,
+  bar,
+}: {
+  open: boolean;
+  onClose: () => void;
+  pageNumber: number | null;
+  menu: ReactNode;
+  bar: ReactNode;
+}) {
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
@@ -753,6 +775,14 @@ function DockShell({ open, onClose, menu, bar }: { open: boolean; onClose: () =>
   }, [open, onClose]);
   return (
     <div className="dock-anchor w-full">
+      {pageNumber !== null ? (
+        <span
+          aria-label={`Page ${pageNumber}`}
+          className="pointer-events-none absolute bottom-[calc(100%+8px)] left-4 z-0 select-none text-[11px] font-medium tabular-nums text-[#8e8e93]/80"
+        >
+          {pageNumber}
+        </span>
+      ) : null}
       <div className="dock-drawer-clip">
         <div
           role="menu"
@@ -852,7 +882,7 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-function CreateCard({ onClose }: { onClose: () => void }) {
+function CreateCard({ onClose, onCreated }: { onClose: () => void; onCreated?: (cardId: string) => void }) {
   const addCard = useVault((s) => s.addCard);
   const toast = useVault((s) => s.toast);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -925,7 +955,10 @@ function CreateCard({ onClose }: { onClose: () => void }) {
     if (!canCreate) return;
     setBusy(true);
     void addCard(prompt, file)
-      .then(onClose)
+      .then((createdId) => {
+        onCreated?.(createdId);
+        onClose();
+      })
       .catch((reason: unknown) => toast(reason instanceof Error ? reason.message : "Could not create the card.", true))
       .finally(() => setBusy(false));
   }
@@ -1165,7 +1198,12 @@ function CardDetail({ id }: { id: string }) {
   const convertCard = useVault((s) => s.convertCard);
   const toast = useVault((s) => s.toast);
   const item = allCards(datasets).find((entry) => entry.id === id);
-  const backLabel = returnTo?.screen.name === "favorites" ? "Favorites" : "Library";
+  const backLabel =
+    returnTo?.screen.name === "favorites"
+      ? "Favorites"
+      : returnTo?.screen.name === "blank"
+        ? "Folders"
+        : "Library";
 
   const [title, setTitle] = useState(item?.name ?? "");
   const [prompt, setPrompt] = useState(item?.prompt ?? "");

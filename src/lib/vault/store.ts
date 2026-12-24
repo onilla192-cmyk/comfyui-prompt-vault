@@ -168,7 +168,7 @@ type State = {
   toggleSelected: (id: string) => void;
   setSelected: (ids: string[]) => void;
   importFile: (file: File, options: { useImages: boolean; usePrompts: boolean; skipDuplicates: boolean }) => Promise<string>;
-  addCard: (prompt: string, file: File | null) => Promise<void>;
+  addCard: (prompt: string, file: File | null) => Promise<string>;
   updateCardTitle: (id: string, name: string) => void;
   updateCardPrompt: (id: string, prompt: string) => void;
   updateCardHookedPrompts: (id: string, hookedPrompts: string) => void;
@@ -896,7 +896,11 @@ export const useVault = create<State>((set, get) => {
     setScreen: (screen) => {
       const current = get().screen;
       const openingDetail = screen.name === "card" || screen.name === "preset";
-      const fromList = current.name === "vault" || current.name === "favorites" || current.name === "presets";
+      const fromList =
+        current.name === "vault" ||
+        current.name === "favorites" ||
+        current.name === "blank" ||
+        current.name === "presets";
       set({
         screen,
         selectMode: false,
@@ -1075,13 +1079,16 @@ export const useVault = create<State>((set, get) => {
           datasets,
           screen: { name: "card", id: item.id },
           returnTo:
-            current.name === "vault" || current.name === "favorites" || current.name === "presets"
+            current.name === "vault" ||
+            current.name === "favorites" ||
+            current.name === "blank" ||
+            current.name === "presets"
               ? { screen: current, folderId: get().folderId }
               : get().returnTo,
         });
         scheduleAutoSync(true);
         get().toast("Card created.");
-        return;
+        return item.id;
       }
 
       item = await createCard(prompt, file);
@@ -1090,11 +1097,15 @@ export const useVault = create<State>((set, get) => {
         datasets: readDatasets(),
         screen: { name: "card", id: item.id },
         returnTo:
-          current.name === "vault" || current.name === "favorites" || current.name === "presets"
+          current.name === "vault" ||
+          current.name === "favorites" ||
+          current.name === "blank" ||
+          current.name === "presets"
             ? { screen: current, folderId: get().folderId }
             : get().returnTo,
       });
       get().toast("Card created.");
+      return item.id;
     },
     updateCardTitle: (id, name) => {
       const nextName = name.slice(0, 300);
