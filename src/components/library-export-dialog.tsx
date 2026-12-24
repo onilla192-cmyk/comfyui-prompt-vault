@@ -1,347 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, Database, Download, Folder as FolderIcon, Image as ImageIcon, Layers, Star, X } from "lucide-react";
-import { downloadJson, getBlob, loadFolders, loadPresets } from "@/lib/vault/db";
-import { allCards, useVault } from "@/lib/vault/store";
+import { downloadJson, loadFolders, loadPresets } from "@/lib/vault/db";
 import {
-  BLOB_STORE,
-  DB_NAME,
-  FOLDER_STORE,
-  LIBRARY_FOLDERS_KEY,
-  PRESET_STORE,
-  type Dataset,
-  type Folder,
-  type LibraryFolder,
-  type Preset,
-  type VaultItem,
-} from "@/lib/vault/types";
+  buildExportPlan,
+  buildVaultExportPayload,
+  formatExportBytes,
+  listAllBlobKeysReadOnly,
+  readLibraryFoldersSafe,
+  type ExportActiveMode,
+  type ExportModeChoice,
+} from "@/lib/vault/export-plan";
+import { useVault } from "@/lib/vault/store";
+import { DB_NAME, type Folder, type Preset } from "@/lib/vault/types";
 
-export type ExportActiveMode = "vault" | "favorites" | "blank";
-
-type ExportScopeType =
-  | "main-page"
-  | "favorites"
-  | "folder-category"
-  | "library-folder"
-  | "full-backup";
-
-type ExportModeChoice = "current" | "full";
-
-type ExportPlan = {
-  scopeType: ExportScopeType;
-  label: string;
-  subtitle: string;
-  folderPath?: string[];
-  folderId?: string;
-  datasets: Dataset[];
-  cards: VaultItem[];
-  libraryFolders: LibraryFolder[];
-  presets: Preset[];
-  presetFolders: Folder[];
-  blobKeys: string[];
-  includeAllIndexedDbBlobs: boolean;
-  filename: string;
-};
-
-type EncodedBlobEntry = {
-  mimeType: string;
-  size: number;
-  dataUrl: string;
-};
-
-function readLibraryFoldersSafe(): LibraryFolder[] {
-  try {
-    const raw = localStorage.getItem(LIBRARY_FOLDERS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object"))
-      .map((entry) => ({
-        id: typeof entry.id === "string" && entry.id ? entry.id : "",
-        name: typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : "Untitled folder",
-        parentId: typeof entry.parentId === "string" && entry.parentId ? entry.parentId : null,
-        cardIds: Array.isArray(entry.cardIds)
-          ? Array.from(new Set(entry.cardIds.filter((id): id is string => typeof id === "string")))
-          : [],
-        ...(typeof entry.thumbnailKey === "string" && entry.thumbnailKey
-          ? { thumbnailKey: entry.thumbnailKey }
-          : {}),
-        createdAt: typeof entry.createdAt === "number" ? entry.createdAt : Date.now(),
-      }))
-      .filter((folder) => Boolean(folder.id));
-  } catch {
-    return [];
-  }
-}
-
-function collectSubtreeFolders(allFolders: LibraryFolder[], rootId: string): LibraryFolder[] {
-  const byParent = new Map<string, LibraryFolder[]>();
-  for (const folder of allFolders) {
-    if (!folder.parentId) continue;
-    const list = byParent.get(folder.parentId) ?? [];
-    list.push(folder);
-    byParent.set(folder.parentId, list);
-  }
-  const root = allFolders.find((folder) => folder.id === rootId);
-  if (!root) return [];
-
-  const result: LibraryFolder[] = [];
-  const visited = new Set<string>();
-  const queue: LibraryFolder[] = [root];
-  while (queue.length > 0) {
-    const current = queue.shift()!;
-    if (visited.has(current.id)) continue;
-    visited.add(current.id);
-    result.push(current);
-    const children = (byParent.get(current.id) ?? []).slice().sort((a, b) => a.name.localeCompare(b.name));
-    for (const child of children) {
-      if (!visited.has(child.id)) queue.push(child);
-    }
-  }
-  return result;
-}
-
-function buildFolderPath(allFolders: LibraryFolder[], folderId: string): string[] {
-  const byId = new Map(allFolders.map((folder) => [folder.id, folder]));
-  const chain: string[] = [];
-  const seen = new Set<string>();
-  let cursor = byId.get(folderId) ?? null;
-  while (cursor && !seen.has(cursor.id)) {
-    seen.add(cursor.id);
-    chain.unshift(cursor.name);
-    cursor = cursor.parentId ? (byId.get(cursor.parentId) ?? null) : null;
-  }
-  return chain;
-}
-
-function collectBlobKeysForContent(cards: VaultItem[], folders: LibraryFolder[]): string[] {
-  const keys = new Set<string>();
-  for (const card of cards) {
-    for (const image of card.images) {
-      if (image.cacheKey) keys.add(image.cacheKey);
-      if (image.posterKey) keys.add(image.posterKey);
-    }
-  }
-  for (const folder of folders) {
-    if (folder.thumbnailKey) keys.add(folder.thumbnailKey);
-  }
-  return Array.from(keys);
-}
-
-function filterDatasetsByCardIds(datasets: Dataset[], cardIdSet: Set<string>): Dataset[] {
-  const next: Dataset[] = [];
-  for (const page of datasets) {
-    const items = page.items.filter((item) => cardIdSet.has(item.id));
-    if (items.length > 0) {
-      next.push({
-        id: page.id,
-        name: page.name,
-        importedAt: page.importedAt,
-        items,
-      });
-    }
-  }
-  return next;
-}
-
-function slugifyName(input: string): string {
-  return (
-    input
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "")
-      .slice(0, 48) || "export"
-  );
-}
-
-function dateStamp(): string {
-  const d = new Date();
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") resolve(reader.result);
-      else reject(new Error("Could not encode media blob."));
-    };
-    reader.onerror = () => reject(reader.error ?? new Error("Could not read media blob."));
-    reader.readAsDataURL(blob);
-  });
-}
-
-function listAllBlobKeysReadOnly(): Promise<string[]> {
-  return new Promise((resolve) => {
-    if (typeof indexedDB === "undefined") {
-      resolve([]);
-      return;
-    }
-    const request = indexedDB.open(DB_NAME, 1);
-    request.onerror = () => resolve([]);
-    request.onsuccess = () => {
-      const db = request.result;
-      try {
-        if (!db.objectStoreNames.contains(BLOB_STORE)) {
-          db.close();
-          resolve([]);
-          return;
-        }
-        const tx = db.transaction(BLOB_STORE, "readonly");
-        const keysReq = tx.objectStore(BLOB_STORE).getAllKeys();
-        keysReq.onsuccess = () => {
-          const keys = (keysReq.result ?? []).map((key) => String(key)).filter(Boolean);
-          db.close();
-          resolve(keys);
-        };
-        keysReq.onerror = () => {
-          db.close();
-          resolve([]);
-        };
-      } catch {
-        db.close();
-        resolve([]);
-      }
-    };
-  });
-}
-
-function buildExportPlan({
-  modeChoice,
-  activeMode,
-  activeFolderId,
-  datasets,
-  libraryFolders,
-  presets,
-  presetFolders,
-}: {
-  modeChoice: ExportModeChoice;
-  activeMode: ExportActiveMode;
-  activeFolderId: string | null;
-  datasets: Dataset[];
-  libraryFolders: LibraryFolder[];
-  presets: Preset[];
-  presetFolders: Folder[];
-}): ExportPlan {
-  const stamp = dateStamp();
-  const cardsAll = allCards(datasets);
-
-  if (modeChoice === "full") {
-    return {
-      scopeType: "full-backup",
-      label: "Full IndexedDB Backup",
-      subtitle: "All Library cards, Folder Category, Presets, and every media blob.",
-      datasets,
-      cards: cardsAll,
-      libraryFolders,
-      presets,
-      presetFolders,
-      blobKeys: collectBlobKeysForContent(cardsAll, libraryFolders),
-      includeAllIndexedDbBlobs: true,
-      filename: `prompt-vault-full-backup-${stamp}.json`,
-    };
-  }
-
-  if (activeMode === "favorites") {
-    const favCards = cardsAll.filter((item) => Boolean(item.favorited));
-    const favIds = new Set(favCards.map((item) => item.id));
-    return {
-      scopeType: "favorites",
-      label: "Favorites",
-      subtitle: "Every favorited card currently shown on the Favorites page.",
-      datasets: filterDatasetsByCardIds(datasets, favIds),
-      cards: favCards,
-      libraryFolders: [],
-      presets: [],
-      presetFolders: [],
-      blobKeys: collectBlobKeysForContent(favCards, []),
-      includeAllIndexedDbBlobs: false,
-      filename: `prompt-vault-favorites-${stamp}.json`,
-    };
-  }
-
-  if (activeMode === "blank" && activeFolderId) {
-    const subtree = collectSubtreeFolders(libraryFolders, activeFolderId);
-    if (subtree.length > 0) {
-      const folderPath = buildFolderPath(libraryFolders, activeFolderId);
-      const cardIdSet = new Set<string>();
-      for (const folder of subtree) {
-        for (const cardId of folder.cardIds) cardIdSet.add(cardId);
-      }
-      const matchedCards = cardsAll.filter((item) => cardIdSet.has(item.id));
-      const rootFolder = subtree[0];
-      return {
-        scopeType: "library-folder",
-        label: rootFolder.name,
-        subtitle:
-          subtree.length > 1
-            ? `Active folder, ${subtree.length - 1} nested subfolder${subtree.length - 1 === 1 ? "" : "s"}, and all cards inside.`
-            : "Active folder, thumbnail, and all cards inside.",
-        folderId: rootFolder.id,
-        folderPath,
-        datasets: filterDatasetsByCardIds(datasets, new Set(matchedCards.map((item) => item.id))),
-        cards: matchedCards,
-        libraryFolders: subtree,
-        presets: [],
-        presetFolders: [],
-        blobKeys: collectBlobKeysForContent(matchedCards, subtree),
-        includeAllIndexedDbBlobs: false,
-        filename: `prompt-vault-folder-${slugifyName(rootFolder.name)}-${stamp}.json`,
-      };
-    }
-  }
-
-  if (activeMode === "blank") {
-    const cardIdSet = new Set<string>();
-    for (const folder of libraryFolders) {
-      for (const cardId of folder.cardIds) cardIdSet.add(cardId);
-    }
-    const matchedCards = cardsAll.filter((item) => cardIdSet.has(item.id));
-    return {
-      scopeType: "folder-category",
-      label: "Folder Category",
-      subtitle: "All Page 2 folders, subfolders, thumbnails, and cards inside them.",
-      datasets: filterDatasetsByCardIds(datasets, new Set(matchedCards.map((item) => item.id))),
-      cards: matchedCards,
-      libraryFolders,
-      presets: [],
-      presetFolders: [],
-      blobKeys: collectBlobKeysForContent(matchedCards, libraryFolders),
-      includeAllIndexedDbBlobs: false,
-      filename: `prompt-vault-folder-category-${stamp}.json`,
-    };
-  }
-
-  const folderedIds = new Set<string>();
-  for (const folder of libraryFolders) {
-    for (const cardId of folder.cardIds) folderedIds.add(cardId);
-  }
-  const mainCards = cardsAll.filter((item) => !folderedIds.has(item.id));
-  const mainIdSet = new Set(mainCards.map((item) => item.id));
-  return {
-    scopeType: "main-page",
-    label: "Main Page",
-    subtitle: "All Library cards currently visible on Page 1.",
-    datasets: filterDatasetsByCardIds(datasets, mainIdSet),
-    cards: mainCards,
-    libraryFolders: [],
-    presets: [],
-    presetFolders: [],
-    blobKeys: collectBlobKeysForContent(mainCards, []),
-    includeAllIndexedDbBlobs: false,
-    filename: `prompt-vault-main-page-${stamp}.json`,
-  };
-}
+export type { ExportActiveMode };
 
 export function LibraryExportDialog({
   activeMode,
@@ -377,14 +50,16 @@ export function LibraryExportDialog({
   useEffect(() => {
     if (modeChoice !== "full") return;
     let alive = true;
-    void Promise.all([listAllBlobKeysReadOnly(), loadPresets().catch(() => storePresets), loadFolders().catch(() => storeFolders)]).then(
-      ([keys, loadedPresets, loadedFolders]) => {
-        if (!alive) return;
-        setAllIndexedDbBlobKeys(keys);
-        setDbPresets(loadedPresets.length > 0 ? loadedPresets : storePresets);
-        setDbPresetFolders(loadedFolders.length > 0 ? loadedFolders : storeFolders);
-      },
-    );
+    void Promise.all([
+      listAllBlobKeysReadOnly(),
+      loadPresets().catch(() => storePresets),
+      loadFolders().catch(() => storeFolders),
+    ]).then(([keys, loadedPresets, loadedFolders]) => {
+      if (!alive) return;
+      setAllIndexedDbBlobKeys(keys);
+      setDbPresets(loadedPresets.length > 0 ? loadedPresets : storePresets);
+      setDbPresetFolders(loadedFolders.length > 0 ? loadedFolders : storeFolders);
+    });
     return () => {
       alive = false;
     };
@@ -422,68 +97,12 @@ export function LibraryExportDialog({
     setProgress("Preparing export…");
 
     try {
-      const targetKeySet = new Set<string>(plan.blobKeys);
-      if (plan.includeAllIndexedDbBlobs) {
-        const storedKeys = allIndexedDbBlobKeys ?? (await listAllBlobKeysReadOnly());
-        for (const key of storedKeys) targetKeySet.add(key);
-      }
-
-      const targetKeys = Array.from(targetKeySet).sort();
-      const blobs: Record<string, EncodedBlobEntry> = {};
-      let totalBlobBytes = 0;
-      let missingBlobs = 0;
-
-      for (let i = 0; i < targetKeys.length; i++) {
-        const key = targetKeys[i];
-        setProgress(`Reading media ${i + 1} / ${targetKeys.length}…`);
-        const blob = await getBlob(key);
-        if (!blob) {
-          missingBlobs += 1;
-          continue;
-        }
-        const dataUrl = await blobToDataUrl(blob);
-        totalBlobBytes += blob.size;
-        blobs[key] = {
-          mimeType: blob.type || "application/octet-stream",
-          size: blob.size,
-          dataUrl,
-        };
-      }
-
-      setProgress("Building JSON file…");
-
-      const payload = {
-        schema: "prompt-vault-export-v1",
-        exportedAt: new Date().toISOString(),
-        database: {
-          name: DB_NAME,
-          version: 1,
-          stores: [BLOB_STORE, PRESET_STORE, FOLDER_STORE],
-        },
-        scope: {
-          type: plan.scopeType,
-          label: plan.label,
-          ...(plan.folderId ? { folderId: plan.folderId } : {}),
-          ...(plan.folderPath ? { folderPath: plan.folderPath } : {}),
-        },
-        summary: {
-          cards: plan.cards.length,
-          libraryFolders: plan.libraryFolders.length,
-          presets: plan.presets.length,
-          presetFolders: plan.presetFolders.length,
-          blobs: Object.keys(blobs).length,
-          totalBlobBytes,
-          missingBlobs,
-        },
-        datasets: plan.datasets,
-        libraryFolders: plan.libraryFolders,
-        presets: plan.presets,
-        presetFolders: plan.presetFolders,
-        blobs,
-      };
-
+      const { payload, totalBlobBytes } = await buildVaultExportPayload(plan, {
+        allIndexedDbBlobKeys,
+        onProgress: setProgress,
+      });
       downloadJson(payload, plan.filename);
-      const sizeText = totalBlobBytes > 0 ? ` (${formatBytes(totalBlobBytes)} media)` : "";
+      const sizeText = totalBlobBytes > 0 ? ` (${formatExportBytes(totalBlobBytes)} media)` : "";
       toast(`Exported "${plan.label}" JSON${sizeText}.`);
       onClose();
     } catch (reason) {

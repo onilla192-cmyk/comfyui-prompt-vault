@@ -138,6 +138,7 @@ export function LibraryFoldersView({
   const [deleting, setDeleting] = useState<LibraryFolder | null>(null);
   const [addCardsOpen, setAddCardsOpen] = useState(false);
   const [menuFolderId, setMenuFolderId] = useState<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   const menuRef = useRef<HTMLDivElement>(null);
   const thumbInputRef = useRef<HTMLInputElement>(null);
@@ -145,7 +146,21 @@ export function LibraryFoldersView({
 
   useEffect(() => {
     lastOpenFolderId = currentFolderId;
+    window.dispatchEvent(
+      new CustomEvent("library-active-folder-changed", {
+        detail: { folderId: currentFolderId },
+      }),
+    );
   }, [currentFolderId]);
+
+  useEffect(() => {
+    const onDrawerToggle = (event: Event) => {
+      const detail = (event as CustomEvent<{ open?: boolean }>).detail;
+      setDrawerOpen(Boolean(detail?.open));
+    };
+    window.addEventListener("vault-drawer-toggled", onDrawerToggle);
+    return () => window.removeEventListener("vault-drawer-toggled", onDrawerToggle);
+  }, []);
 
   useEffect(() => {
     const onFoldersUpdated = (event: Event) => {
@@ -574,7 +589,7 @@ export function LibraryFoldersView({
       ) : null}
 
       {/* Unified Floating Action Pill above the footer when inside a folder */}
-      {activeFolder && !selectMode && typeof document !== "undefined"
+      {activeFolder && !selectMode && !drawerOpen && typeof document !== "undefined"
         ? createPortal(
             <div
               role="toolbar"

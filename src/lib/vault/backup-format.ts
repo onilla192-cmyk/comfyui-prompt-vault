@@ -21,7 +21,7 @@ export type VaultExportPayload = {
     stores?: string[];
   };
   scope?: {
-    type?: "main-page" | "favorites" | "folder-category" | "library-folder" | "full-backup";
+    type?: "main-page" | "favorites" | "folder-category" | "library-folder" | "custom" | "full-backup";
     label?: string;
     folderId?: string;
     folderPath?: string[];

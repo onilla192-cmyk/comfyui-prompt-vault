@@ -1,9 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  Check,
+  Database,
   Download,
+  Folder as FolderIcon,
   HardDrive,
+  Image as ImageIcon,
+  Layers,
   RefreshCw,
+  Star,
   Trash2,
   Upload,
   X,
@@ -17,23 +23,30 @@ import {
   getAuthErrorCode,
   getCachedDriveAccessToken,
 } from "@/lib/firebase";
+import { loadFolders, loadPresets } from "@/lib/vault/db";
+import {
+  buildExportPlan,
+  buildVaultExportPayload,
+  formatExportBytes,
+  getActiveScopeLabel,
+  listAllBlobKeysReadOnly,
+  readLibraryFoldersSafe,
+  type CustomBackupSelection,
+  type ExportActiveMode,
+  type ExportModeChoice,
+} from "@/lib/vault/export-plan";
 import {
   DriveAuthError,
-  buildDriveBackupFilename,
-  buildFullIndexedDbExportPayload,
   deleteDriveBackup,
   downloadDriveBackup,
   listDriveBackups,
   uploadDriveBackup,
   type DriveBackupFile,
 } from "@/lib/vault/google-drive";
-import { useVault } from "@/lib/vault/store";
+import { allCards, useVault } from "@/lib/vault/store";
+import type { Folder, Preset } from "@/lib/vault/types";
 
-function formatBytes(bytes: number): string {
-  if (!bytes || bytes < 1024) return `${bytes || 0} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
+export type DriveDialogTab = "backup" | "restore";
 
 function formatDriveDate(iso: string): string {
   const date = new Date(iso);
@@ -59,20 +72,20 @@ function GoogleMark({ className = "size-4 shrink-0" }: { className?: string }) {
 }
 
 export function GoogleDriveDrawerSection({
+  activeMode,
+  activeFolderId,
   onOpenManager,
   onCloseDrawer,
 }: {
-  onOpenManager: () => void;
+  activeMode: ExportActiveMode;
+  activeFolderId: string | null;
+  onOpenManager: (tab: DriveDialogTab) => void;
   onCloseDrawer: () => void;
 }) {
-  const datasets = useVault((s) => s.datasets);
-  const presets = useVault((s) => s.presets);
-  const folders = useVault((s) => s.folders);
   const toast = useVault((s) => s.toast);
 
   const [connected, setConnected] = useState(() => Boolean(getCachedDriveAccessToken()));
   const [busy, setBusy] = useState(false);
-  const [statusLabel, setStatusLabel] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -81,18 +94,14 @@ export function GoogleDriveDrawerSection({
     });
   }, []);
 
-  async function ensureToken(): Promise<string> {
-    const existing = getCachedDriveAccessToken();
-    if (existing) return existing;
-    const { accessToken } = await connectGoogleDriveToken();
-    setConnected(true);
-    return accessToken;
-  }
+  const activeLabel = useMemo(() => {
+    const folders = readLibraryFoldersSafe();
+    return getActiveScopeLabel(activeMode, activeFolderId, folders);
+  }, [activeMode, activeFolderId]);
 
   async function handleConnect() {
     setBusy(true);
     setError("");
-    setStatusLabel("Opening Google…");
     try {
       await connectGoogleDriveToken();
       setConnected(true);
@@ -107,36 +116,6 @@ export function GoogleDriveDrawerSection({
       toast(msg, true);
     } finally {
       setBusy(false);
-      setStatusLabel("");
-    }
-  }
-
-  async function handleQuickBackup() {
-    setBusy(true);
-    setError("");
-    try {
-      const token = await ensureToken();
-      const { payload, description } = await buildFullIndexedDbExportPayload({
-        datasets,
-        storePresets: presets,
-        storeFolders: folders,
-        onProgress: setStatusLabel,
-      });
-      setStatusLabel("Uploading to Google Drive…");
-      const filename = buildDriveBackupFilename();
-      const uploaded = await uploadDriveBackup(token, payload, filename, { description });
-      toast(`Backed up "${uploaded.name}" to Google Drive.`);
-      onCloseDrawer();
-    } catch (reason) {
-      if (reason instanceof DriveAuthError) {
-        setConnected(false);
-      }
-      const msg = reason instanceof Error ? reason.message : "Google Drive backup failed.";
-      setError(msg);
-      toast(msg, true);
-    } finally {
-      setBusy(false);
-      setStatusLabel("");
     }
   }
 
@@ -148,7 +127,7 @@ export function GoogleDriveDrawerSection({
           <div className="min-w-0">
             <p className="truncate text-[12.5px] font-semibold text-[#f5f5f7]">Google Drive Backup</p>
             <p className="truncate text-[11px] text-[#8e8e93]">
-              {connected ? "Connected · Single JSON backups" : "Save & restore JSON across browsers"}
+              {connected ? `Active: ${activeLabel}` : "Smart JSON backup & restore"}
             </p>
           </div>
         </div>
@@ -167,25 +146,28 @@ export function GoogleDriveDrawerSection({
           className="mt-2.5 flex min-h-[40px] w-full items-center justify-center gap-2.5 rounded-xl border border-white/[0.14] bg-white px-3 text-[13px] font-semibold text-[#1f1f1f] transition-colors hover:bg-[#f2f2f2] disabled:opacity-60"
         >
           <GoogleMark />
-          <span>{busy ? statusLabel || "Connecting…" : "Sign in with Google"}</span>
+          <span>{busy ? "Opening Google…" : "Sign in with Google"}</span>
         </button>
       ) : (
         <div className="mt-2.5 grid grid-cols-2 gap-1.5">
           <button
             type="button"
             disabled={busy}
-            onClick={() => void handleQuickBackup()}
+            onClick={() => {
+              onCloseDrawer();
+              onOpenManager("backup");
+            }}
             className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-[#0a84ff]/45 bg-[#0a84ff] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#2994ff] disabled:opacity-60"
           >
             <Upload className="size-3.5 shrink-0" />
-            <span className="truncate">{busy ? statusLabel || "Saving…" : "Back up JSON"}</span>
+            <span className="truncate">Back up</span>
           </button>
           <button
             type="button"
             disabled={busy}
             onClick={() => {
               onCloseDrawer();
-              onOpenManager();
+              onOpenManager("restore");
             }}
             className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-white/[0.12] bg-white/[0.06] px-3 text-xs font-semibold text-[#f5f5f7] transition-colors hover:bg-white/[0.11] disabled:opacity-60"
           >
@@ -204,13 +186,24 @@ export function GoogleDriveDrawerSection({
   );
 }
 
-export function GoogleDriveBackupDialog({ onClose }: { onClose: () => void }) {
+export function GoogleDriveBackupDialog({
+  initialTab = "backup",
+  activeMode,
+  activeFolderId,
+  onClose,
+}: {
+  initialTab?: DriveDialogTab;
+  activeMode: ExportActiveMode;
+  activeFolderId: string | null;
+  onClose: () => void;
+}) {
   const datasets = useVault((s) => s.datasets);
-  const presets = useVault((s) => s.presets);
-  const folders = useVault((s) => s.folders);
+  const storePresets = useVault((s) => s.presets);
+  const storeFolders = useVault((s) => s.folders);
   const importBackup = useVault((s) => s.importBackup);
   const toast = useVault((s) => s.toast);
 
+  const [tab, setTab] = useState<DriveDialogTab>(initialTab);
   const [token, setToken] = useState<string | null>(() => getCachedDriveAccessToken());
   const [files, setFiles] = useState<DriveBackupFile[]>([]);
   const [loading, setLoading] = useState(false);
@@ -220,6 +213,96 @@ export function GoogleDriveBackupDialog({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState("");
   const [confirmOverwrite, setConfirmOverwrite] = useState<DriveBackupFile | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<DriveBackupFile | null>(null);
+
+  // Smart backup scope state (defaults to active page, excluding Presets!)
+  const [modeChoice, setModeChoice] = useState<ExportModeChoice>("current");
+  const [customSelection, setCustomSelection] = useState<CustomBackupSelection>(() => ({
+    mainPage: activeMode === "vault",
+    favorites: activeMode === "favorites",
+    libraryFolders: activeMode === "blank",
+    presets: false,
+  }));
+  const [allIndexedDbBlobKeys, setAllIndexedDbBlobKeys] = useState<string[] | null>(null);
+  const [dbPresets, setDbPresets] = useState<Preset[] | null>(null);
+  const [dbPresetFolders, setDbPresetFolders] = useState<Folder[] | null>(null);
+
+  const libraryFolders = useMemo(() => readLibraryFoldersSafe(), []);
+
+  const needsFullPresetsMeta =
+    modeChoice === "full" || (modeChoice === "custom" && customSelection.presets);
+
+  useEffect(() => {
+    if (!needsFullPresetsMeta) return;
+    let alive = true;
+    void Promise.all([
+      listAllBlobKeysReadOnly(),
+      loadPresets().catch(() => storePresets),
+      loadFolders().catch(() => storeFolders),
+    ]).then(([keys, loadedPresets, loadedFolders]) => {
+      if (!alive) return;
+      setAllIndexedDbBlobKeys(keys);
+      setDbPresets(loadedPresets.length > 0 ? loadedPresets : storePresets);
+      setDbPresetFolders(loadedFolders.length > 0 ? loadedFolders : storeFolders);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [needsFullPresetsMeta, storePresets, storeFolders]);
+
+  const effectivePresets = needsFullPresetsMeta && dbPresets ? dbPresets : storePresets;
+  const effectivePresetFolders =
+    needsFullPresetsMeta && dbPresetFolders ? dbPresetFolders : storeFolders;
+
+  const plan = useMemo(
+    () =>
+      buildExportPlan({
+        modeChoice,
+        activeMode,
+        activeFolderId,
+        customSelection,
+        datasets,
+        libraryFolders,
+        presets: effectivePresets,
+        presetFolders: effectivePresetFolders,
+      }),
+    [
+      modeChoice,
+      activeMode,
+      activeFolderId,
+      customSelection,
+      datasets,
+      libraryFolders,
+      effectivePresets,
+      effectivePresetFolders,
+    ],
+  );
+
+  // Per-section counts for "Choose data" checkboxes
+  const sectionCounts = useMemo(() => {
+    const cardsAll = allCards(datasets);
+    const folderedIds = new Set<string>();
+    for (const folder of libraryFolders) {
+      for (const cardId of folder.cardIds) folderedIds.add(cardId);
+    }
+    return {
+      mainPage: cardsAll.filter((c) => !folderedIds.has(c.id) && !c.favorited).length,
+      favorites: cardsAll.filter((c) => Boolean(c.favorited)).length,
+      libraryFolders: libraryFolders.length,
+      presets: effectivePresets.length,
+    };
+  }, [datasets, libraryFolders, effectivePresets]);
+
+  const displayBlobCount =
+    plan.includeAllIndexedDbBlobs && allIndexedDbBlobKeys
+      ? Math.max(plan.blobKeys.length, allIndexedDbBlobKeys.length)
+      : plan.blobKeys.length;
+
+  const planIsEmpty =
+    plan.cards.length === 0 &&
+    plan.libraryFolders.length === 0 &&
+    plan.presets.length === 0 &&
+    plan.presetFolders.length === 0 &&
+    displayBlobCount === 0;
 
   const loadFiles = useCallback(async (activeToken: string) => {
     setLoading(true);
@@ -239,10 +322,10 @@ export function GoogleDriveBackupDialog({ onClose }: { onClose: () => void }) {
   }, []);
 
   useEffect(() => {
-    if (token) {
+    if (token && tab === "restore") {
       void loadFiles(token);
     }
-  }, [token, loadFiles]);
+  }, [token, tab, loadFiles]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -263,27 +346,32 @@ export function GoogleDriveBackupDialog({ onClose }: { onClose: () => void }) {
       const { accessToken } = await connectGoogleDriveToken();
       setToken(accessToken);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not connect Google Drive.");
+      const code = getAuthErrorCode(reason);
+      if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+        setLoading(false);
+        return;
+      }
+      setError(code ? friendlyAuthError(reason) : reason instanceof Error ? reason.message : "Could not connect Google Drive.");
+    } finally {
       setLoading(false);
     }
   }
 
   async function handleCreateBackup() {
-    if (!token) return;
+    if (!token || planIsEmpty) return;
     setBusyId("__new__");
     setError("");
     try {
-      const { payload, description } = await buildFullIndexedDbExportPayload({
-        datasets,
-        storePresets: presets,
-        storeFolders: folders,
+      const { payload, description, totalBlobBytes } = await buildVaultExportPayload(plan, {
+        allIndexedDbBlobKeys,
         onProgress: setBusyLabel,
       });
-      setBusyLabel("Uploading…");
-      const filename = buildDriveBackupFilename();
-      const uploaded = await uploadDriveBackup(token, payload, filename, { description });
+      setBusyLabel("Uploading to Drive…");
+      const uploaded = await uploadDriveBackup(token, payload, plan.filename, { description });
       setFiles((prev) => [uploaded, ...prev.filter((item) => item.id !== uploaded.id)]);
-      toast(`Saved "${uploaded.name}" to Google Drive.`);
+      const sizeText = totalBlobBytes > 0 ? ` (${formatExportBytes(totalBlobBytes)} media)` : "";
+      toast(`Backed up "${plan.label}" to Google Drive${sizeText}.`);
+      setTab("restore");
     } catch (reason) {
       if (reason instanceof DriveAuthError) {
         clearCachedDriveAccessToken();
@@ -299,15 +387,13 @@ export function GoogleDriveBackupDialog({ onClose }: { onClose: () => void }) {
   }
 
   async function handleOverwriteBackup(target: DriveBackupFile) {
-    if (!token) return;
+    if (!token || planIsEmpty) return;
     setConfirmOverwrite(null);
     setBusyId(target.id);
     setError("");
     try {
-      const { payload, description } = await buildFullIndexedDbExportPayload({
-        datasets,
-        storePresets: presets,
-        storeFolders: folders,
+      const { payload, description } = await buildVaultExportPayload(plan, {
+        allIndexedDbBlobKeys,
         onProgress: setBusyLabel,
       });
       setBusyLabel("Updating Drive file…");
@@ -320,7 +406,7 @@ export function GoogleDriveBackupDialog({ onClose }: { onClose: () => void }) {
           (a, b) => new Date(b.modifiedTime).getTime() - new Date(a.modifiedTime).getTime(),
         ),
       );
-      toast(`Updated "${updated.name}" on Google Drive.`);
+      toast(`Updated "${updated.name}" with ${plan.label}.`);
     } catch (reason) {
       if (reason instanceof DriveAuthError) {
         clearCachedDriveAccessToken();
@@ -384,6 +470,21 @@ export function GoogleDriveBackupDialog({ onClose }: { onClose: () => void }) {
     }
   }
 
+  const ScopeIcon =
+    plan.scopeType === "favorites"
+      ? Star
+      : plan.scopeType === "library-folder" || plan.scopeType === "folder-category"
+        ? FolderIcon
+        : plan.scopeType === "full-backup"
+          ? Database
+          : Layers;
+
+  const showPresetsStats = modeChoice === "full" || (modeChoice === "custom" && customSelection.presets);
+  const previewFolders = plan.libraryFolders.slice(0, 5);
+  const extraFolderCount = Math.max(0, plan.libraryFolders.length - previewFolders.length);
+  const previewCards = plan.cards.slice(0, 6);
+  const extraCardCount = Math.max(0, plan.cards.length - previewCards.length);
+
   if (typeof document === "undefined") return null;
 
   return createPortal(
@@ -398,7 +499,7 @@ export function GoogleDriveBackupDialog({ onClose }: { onClose: () => void }) {
     >
       <div
         onClick={(event) => event.stopPropagation()}
-        className="flex max-h-[min(86dvh,42rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-white/[0.14] bg-[#222224] shadow-[0_24px_64px_rgba(0,0,0,0.65)]"
+        className="flex max-h-[min(86dvh,44rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-white/[0.14] bg-[#222224] shadow-[0_24px_64px_rgba(0,0,0,0.65)]"
       >
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] px-4 py-3.5">
@@ -408,13 +509,13 @@ export function GoogleDriveBackupDialog({ onClose }: { onClose: () => void }) {
             </span>
             <div className="min-w-0">
               <h2 id="drive-backup-title" className="truncate text-[15px] font-semibold text-[#f5f5f7]">
-                Google Drive Backups
+                Google Drive Backup
               </h2>
-              <p className="text-[11.5px] text-[#8e8e93]">Single JSON backup files in your Drive</p>
+              <p className="text-[11.5px] text-[#8e8e93]">Choose exact data to save or restore</p>
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            {token ? (
+            {token && tab === "restore" ? (
               <button
                 type="button"
                 disabled={loading || Boolean(busyId)}
@@ -437,14 +538,52 @@ export function GoogleDriveBackupDialog({ onClose }: { onClose: () => void }) {
           </div>
         </div>
 
+        {/* Top Tabs */}
+        {token ? (
+          <div className="shrink-0 border-b border-white/[0.08] px-4 py-2.5">
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-white/[0.08] bg-[#18181a] p-1">
+              <button
+                type="button"
+                disabled={Boolean(busyId)}
+                onClick={() => {
+                  setTab("backup");
+                  setError("");
+                }}
+                className={`min-h-[34px] rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                  tab === "backup"
+                    ? "bg-[#0a84ff] text-white"
+                    : "text-[#98989f] hover:bg-white/[0.06] hover:text-[#f5f5f7]"
+                }`}
+              >
+                Back up
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(busyId)}
+                onClick={() => {
+                  setTab("restore");
+                  setError("");
+                }}
+                className={`min-h-[34px] rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                  tab === "restore"
+                    ? "bg-[#0a84ff] text-white"
+                    : "text-[#98989f] hover:bg-white/[0.06] hover:text-[#f5f5f7]"
+                }`}
+              >
+                Restore
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         {/* Body */}
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-4">
+        <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto overscroll-contain p-4">
           {!token ? (
             <div className="rounded-2xl border border-white/[0.08] bg-[#19191b] p-5 text-center">
               <HardDrive className="mx-auto size-7 text-[#409cff]" />
               <p className="mt-3 text-sm font-semibold text-[#f5f5f7]">Connect Google Drive</p>
               <p className="mt-1 text-xs leading-relaxed text-[#98989f]">
-                Sign in to view, save, and restore backup JSON files created by this app on any browser.
+                Sign in to back up and restore selected JSON snapshots in your Drive across any browser.
               </p>
               <button
                 type="button"
@@ -456,18 +595,182 @@ export function GoogleDriveBackupDialog({ onClose }: { onClose: () => void }) {
                 <span>{loading ? "Opening Google…" : "Sign in with Google"}</span>
               </button>
             </div>
+          ) : tab === "backup" ? (
+            <>
+              {/* 3-Way Smart Scope Selector */}
+              <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/[0.08] bg-[#18181a] p-1">
+                {(
+                  [
+                    { id: "current", label: "Current view" },
+                    { id: "custom", label: "Choose data" },
+                    { id: "full", label: "Full backup" },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={Boolean(busyId)}
+                    onClick={() => setModeChoice(item.id)}
+                    className={`min-h-[34px] rounded-lg px-2 text-[11.5px] font-semibold transition-colors ${
+                      modeChoice === item.id
+                        ? "bg-white/[0.14] text-[#f5f5f7]"
+                        : "text-[#8e8e93] hover:bg-white/[0.06] hover:text-[#f5f5f7]"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Custom Data Checkboxes */}
+              {modeChoice === "custom" ? (
+                <div className="divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/[0.1] bg-[#19191b]">
+                  <DataToggleRow
+                    label="Main Page cards"
+                    count={`${sectionCounts.mainPage} card${sectionCounts.mainPage === 1 ? "" : "s"}`}
+                    checked={customSelection.mainPage}
+                    disabled={Boolean(busyId)}
+                    onToggle={() =>
+                      setCustomSelection((prev) => ({ ...prev, mainPage: !prev.mainPage }))
+                    }
+                  />
+                  <DataToggleRow
+                    label="Favorites"
+                    count={`${sectionCounts.favorites} card${sectionCounts.favorites === 1 ? "" : "s"}`}
+                    checked={customSelection.favorites}
+                    disabled={Boolean(busyId)}
+                    onToggle={() =>
+                      setCustomSelection((prev) => ({ ...prev, favorites: !prev.favorites }))
+                    }
+                  />
+                  <DataToggleRow
+                    label="Folder Category"
+                    count={`${sectionCounts.libraryFolders} folder${sectionCounts.libraryFolders === 1 ? "" : "s"}`}
+                    checked={customSelection.libraryFolders}
+                    disabled={Boolean(busyId)}
+                    onToggle={() =>
+                      setCustomSelection((prev) => ({ ...prev, libraryFolders: !prev.libraryFolders }))
+                    }
+                  />
+                  <DataToggleRow
+                    label="Presets & preset folders"
+                    count={`${sectionCounts.presets} preset${sectionCounts.presets === 1 ? "" : "s"}`}
+                    checked={customSelection.presets}
+                    disabled={Boolean(busyId)}
+                    onToggle={() =>
+                      setCustomSelection((prev) => ({ ...prev, presets: !prev.presets }))
+                    }
+                  />
+                </div>
+              ) : null}
+
+              {/* Highlighted Active Contents Card */}
+              <div className="rounded-2xl border border-[#0a84ff]/40 bg-[#0a84ff]/10 p-3.5">
+                <div className="flex items-start gap-2.5">
+                  <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-[#0a84ff]/20 text-[#70b8ff]">
+                    <ScopeIcon className="size-4" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[10.5px] font-semibold uppercase tracking-[0.12em] text-[#70b8ff]">
+                      Ready to back up
+                    </p>
+                    <p className="mt-0.5 truncate text-[15px] font-semibold text-[#f5f5f7]">
+                      {plan.label}
+                    </p>
+                    {plan.folderPath && plan.folderPath.length > 1 ? (
+                      <p className="mt-0.5 truncate text-[11.5px] text-[#9ecbff]">
+                        {plan.folderPath.join(" / ")}
+                      </p>
+                    ) : null}
+                    <p className="mt-1 text-xs leading-relaxed text-[#b9d7f7]">{plan.subtitle}</p>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-2 gap-1.5 border-t border-[#0a84ff]/20 pt-3 sm:grid-cols-3">
+                  <StatChip label="Cards" value={plan.cards.length} />
+                  {plan.libraryFolders.length > 0 || modeChoice === "full" ? (
+                    <StatChip label="Folders" value={plan.libraryFolders.length} />
+                  ) : null}
+                  <StatChip label="Media blobs" value={displayBlobCount} />
+                  {showPresetsStats ? <StatChip label="Presets" value={plan.presets.length} /> : null}
+                  {showPresetsStats ? (
+                    <StatChip label="Preset dirs" value={plan.presetFolders.length} />
+                  ) : null}
+                </div>
+              </div>
+
+              {/* Included Preview */}
+              {previewFolders.length > 0 ? (
+                <div>
+                  <p className="mb-1.5 px-0.5 text-[11px] font-medium uppercase tracking-[0.1em] text-[#8e8e93]">
+                    Included folders
+                  </p>
+                  <div className="divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/[0.08] bg-[#19191b]">
+                    {previewFolders.map((folder) => (
+                      <div key={folder.id} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                        <span className="flex min-w-0 items-center gap-2 font-medium text-[#f5f5f7]">
+                          <FolderIcon className="size-3.5 shrink-0 text-[#409cff]" />
+                          <span className="truncate">{folder.name}</span>
+                        </span>
+                        <span className="shrink-0 tabular-nums text-[#8e8e93]">
+                          {folder.cardIds.length} card{folder.cardIds.length === 1 ? "" : "s"}
+                        </span>
+                      </div>
+                    ))}
+                    {extraFolderCount > 0 ? (
+                      <p className="px-3 py-2 text-xs text-[#8e8e93]">
+                        + {extraFolderCount} more folder{extraFolderCount === 1 ? "" : "s"}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+
+              {previewCards.length > 0 ? (
+                <div>
+                  <p className="mb-1.5 px-0.5 text-[11px] font-medium uppercase tracking-[0.1em] text-[#8e8e93]">
+                    Included cards
+                  </p>
+                  <div className="divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/[0.08] bg-[#19191b]">
+                    {previewCards.map((card) => (
+                      <div key={card.id} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                        <span className="flex min-w-0 items-center gap-2 font-medium text-[#f5f5f7]">
+                          <Check className="size-3.5 shrink-0 text-[#30d158]" />
+                          <span className="truncate">{card.name || "Untitled card"}</span>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1 tabular-nums text-[#8e8e93]">
+                          {card.images.length > 0 ? (
+                            <>
+                              <ImageIcon className="size-3" />
+                              <span>{card.images.length}</span>
+                            </>
+                          ) : (
+                            <span>Text</span>
+                          )}
+                        </span>
+                      </div>
+                    ))}
+                    {extraCardCount > 0 ? (
+                      <p className="px-3 py-2 text-xs text-[#8e8e93]">
+                        + {extraCardCount} more card{extraCardCount === 1 ? "" : "s"}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+
+              {planIsEmpty ? (
+                <p className="rounded-xl border border-white/[0.08] bg-[#19191b] px-3.5 py-4 text-center text-xs text-[#98989f]">
+                  Nothing selected to back up yet.
+                </p>
+              ) : null}
+
+              <p className="px-0.5 text-[11px] leading-relaxed text-[#8e8e93]">
+                Drive file: <span className="font-mono text-[#c7c7cc]">{plan.filename}</span>
+              </p>
+            </>
           ) : (
             <>
-              <button
-                type="button"
-                disabled={Boolean(busyId)}
-                onClick={() => void handleCreateBackup()}
-                className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-[#0a84ff]/45 bg-[#0a84ff] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#2994ff] disabled:opacity-60"
-              >
-                <Upload className="size-4" />
-                <span>{busyId === "__new__" ? busyLabel || "Uploading…" : "Save new backup to Drive"}</span>
-              </button>
-
               <label className="flex items-center gap-2 rounded-xl border border-white/[0.08] bg-[#19191b] px-3 py-2.5 text-xs text-[#d1d1d6]">
                 <input
                   type="checkbox"
@@ -490,7 +793,7 @@ export function GoogleDriveBackupDialog({ onClose }: { onClose: () => void }) {
                 <div className="rounded-xl border border-white/[0.08] bg-[#19191b] px-4 py-8 text-center">
                   <p className="text-sm font-medium text-[#d1d1d6]">No Drive backups yet</p>
                   <p className="mt-1 text-xs text-[#8e8e93]">
-                    Tap &ldquo;Save new backup to Drive&rdquo; to upload your first full JSON backup.
+                    Switch to &ldquo;Back up&rdquo; to upload your first smart JSON snapshot.
                   </p>
                 </div>
               ) : (
@@ -504,12 +807,16 @@ export function GoogleDriveBackupDialog({ onClose }: { onClose: () => void }) {
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-[13px] font-semibold text-[#f5f5f7]">{file.name}</p>
+                            <p className="truncate text-[13px] font-semibold text-[#f5f5f7]">
+                              {file.name}
+                            </p>
                             <p className="mt-0.5 text-[11px] tabular-nums text-[#8e8e93]">
-                              {formatDriveDate(file.modifiedTime)} · {formatBytes(file.size)}
+                              {formatDriveDate(file.modifiedTime)} · {formatExportBytes(file.size)}
                             </p>
                             {file.description ? (
-                              <p className="mt-1 truncate text-[11px] text-[#a1a1aa]">{file.description}</p>
+                              <p className="mt-1 truncate text-[11px] text-[#70b8ff]">
+                                {file.description}
+                              </p>
                             ) : null}
                           </div>
                         </div>
@@ -525,8 +832,9 @@ export function GoogleDriveBackupDialog({ onClose }: { onClose: () => void }) {
                           </button>
                           <button
                             type="button"
-                            disabled={Boolean(busyId)}
+                            disabled={Boolean(busyId) || planIsEmpty}
                             onClick={() => setConfirmOverwrite(file)}
+                            title={`Overwrite with ${plan.label}`}
                             className="inline-flex h-8 items-center justify-center rounded-lg border border-white/[0.12] bg-white/[0.05] px-2.5 text-xs font-medium text-[#e5e5ea] transition-colors hover:bg-white/[0.1] disabled:opacity-50"
                           >
                             Update
@@ -556,6 +864,29 @@ export function GoogleDriveBackupDialog({ onClose }: { onClose: () => void }) {
           ) : null}
         </div>
 
+        {/* Footer Action for Back up Tab */}
+        {token && tab === "backup" ? (
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-white/[0.08] px-4 py-3">
+            <button
+              type="button"
+              disabled={Boolean(busyId)}
+              onClick={onClose}
+              className="min-h-[40px] rounded-xl border border-white/[0.12] bg-[#2c2c2e] px-4 text-[13px] font-semibold text-[#f5f5f7] transition-colors hover:bg-[#38383a] disabled:opacity-45"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={Boolean(busyId) || planIsEmpty}
+              onClick={() => void handleCreateBackup()}
+              className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl border border-[#0a84ff] bg-[#0a84ff] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#2994ff] disabled:opacity-45"
+            >
+              <Upload className="size-4" />
+              <span>{busyId === "__new__" ? busyLabel || "Uploading…" : "Back up to Drive"}</span>
+            </button>
+          </div>
+        ) : null}
+
         {/* Confirm Overwrite Dialog */}
         {confirmOverwrite ? (
           <div className="border-t border-white/[0.1] bg-[#1b1b1e] p-4">
@@ -563,7 +894,8 @@ export function GoogleDriveBackupDialog({ onClose }: { onClose: () => void }) {
               Update &ldquo;{confirmOverwrite.name}&rdquo;?
             </p>
             <p className="mt-1 text-xs leading-relaxed text-[#98989f]">
-              This will replace the contents of that file on Google Drive with a fresh full JSON backup from this browser.
+              Replaces this Drive file with your current backup selection:{" "}
+              <span className="font-semibold text-[#e5e5ea]">{plan.label}</span>.
             </p>
             <div className="mt-3 grid grid-cols-2 gap-2">
               <button
@@ -614,5 +946,38 @@ export function GoogleDriveBackupDialog({ onClose }: { onClose: () => void }) {
       </div>
     </div>,
     document.body,
+  );
+}
+
+function DataToggleRow({
+  label,
+  count,
+  checked,
+  disabled,
+  onToggle,
+}: {
+  label: string;
+  count: string;
+  checked: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <label className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5 text-xs transition-colors hover:bg-white/[0.03]">
+      <span className="flex min-w-0 items-center gap-2.5">
+        <input type="checkbox" checked={checked} disabled={disabled} onChange={onToggle} />
+        <span className="truncate font-medium text-[#f5f5f7]">{label}</span>
+      </span>
+      <span className="shrink-0 tabular-nums text-[#8e8e93]">{count}</span>
+    </label>
+  );
+}
+
+function StatChip({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="rounded-lg bg-black/25 px-2.5 py-1.5">
+      <p className="text-[10px] font-medium uppercase tracking-[0.08em] text-[#8abef5]">{label}</p>
+      <p className="text-sm font-semibold tabular-nums text-[#f5f5f7]">{value}</p>
+    </div>
   );
 }

@@ -15,7 +15,7 @@ import { cardDepthHandlers } from "@/lib/vault/use-card-depth";
 import type { VaultItem } from "@/lib/vault/types";
 import { ArrowLeft, Check, ChevronLeft, ChevronRight, Copy, Film, Image as ImageIcon, ImagePlus, Layers, Link2, Maximize2, Menu, Minimize2, Star, Trash2, Upload, X } from "lucide-react";
 import { ErrorBoundary } from "./error-boundary";
-import { GoogleDriveBackupDialog, GoogleDriveDrawerSection } from "./google-drive-section";
+import { GoogleDriveBackupDialog, GoogleDriveDrawerSection, type DriveDialogTab } from "./google-drive-section";
 import { IndexedDbViewerDialog } from "./indexeddb-viewer";
 import { LibraryExportDialog } from "./library-export-dialog";
 import { LibrarySelectPill, SelectCheckbox } from "./library-command-pill";
@@ -299,11 +299,46 @@ function VaultDock({
   const grid = useVault((s) => !!s.layouts.library);
   const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState<{ folderId: string | null } | null>(null);
-  const [driveOpen, setDriveOpen] = useState(false);
+  const [driveDialog, setDriveDialog] = useState<{ tab: DriveDialogTab; folderId: string | null } | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [storageViewerOpen, setStorageViewerOpen] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [openFolderId, setOpenFolderId] = useState<string | null>(() =>
+    activeMode === "blank" ? getActiveLibraryFolderId() : null,
+  );
   const closeMenu = () => setMenu(false);
+
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("vault-drawer-toggled", { detail: { open: menu } }));
+  }, [menu]);
+
+  useEffect(() => {
+    return () => {
+      window.dispatchEvent(new CustomEvent("vault-drawer-toggled", { detail: { open: false } }));
+    };
+  }, []);
+
+  useEffect(() => {
+    setOpenFolderId(activeMode === "blank" ? getActiveLibraryFolderId() : null);
+    const onActiveFolder = (event: Event) => {
+      const detail = (event as CustomEvent<{ folderId?: string | null }>).detail;
+      setOpenFolderId(detail?.folderId ?? null);
+    };
+    const onFoldersUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ openFolderId?: string | null }>).detail;
+      if (detail && "openFolderId" in detail) {
+        setOpenFolderId(detail.openFolderId ?? null);
+      }
+    };
+    window.addEventListener("library-active-folder-changed", onActiveFolder);
+    window.addEventListener("library-folders-updated", onFoldersUpdated);
+    return () => {
+      window.removeEventListener("library-active-folder-changed", onActiveFolder);
+      window.removeEventListener("library-folders-updated", onFoldersUpdated);
+    };
+  }, [activeMode]);
+
+  const hidePageIndicator = activeMode === "blank" && Boolean(openFolderId);
 
   return (
     <>
@@ -318,8 +353,8 @@ function VaultDock({
         <DockShell
           open={menu}
           onClose={closeMenu}
-          pageNumber={pageNumber}
-          pageLabel={pageLabel}
+          pageNumber={hidePageIndicator ? null : pageNumber}
+          pageLabel={hidePageIndicator ? null : pageLabel}
           menu={
             <div className="mx-auto w-full max-w-2xl space-y-3">
               <div aria-hidden="true" className="mx-auto h-1 w-9 rounded-full bg-white/20" />
@@ -380,8 +415,15 @@ function VaultDock({
 
               {/* Google Drive JSON Backup & Restore */}
               <GoogleDriveDrawerSection
+                activeMode={activeMode}
+                activeFolderId={activeMode === "blank" ? getActiveLibraryFolderId() : null}
                 onCloseDrawer={closeMenu}
-                onOpenManager={() => setDriveOpen(true)}
+                onOpenManager={(tab) =>
+                  setDriveDialog({
+                    tab,
+                    folderId: activeMode === "blank" ? getActiveLibraryFolderId() : null,
+                  })
+                }
               />
 
               {/* Options Grid */}
@@ -509,7 +551,14 @@ function VaultDock({
             onClose={() => setExporting(null)}
           />
         ) : null}
-        {driveOpen ? <GoogleDriveBackupDialog onClose={() => setDriveOpen(false)} /> : null}
+        {driveDialog ? (
+          <GoogleDriveBackupDialog
+            initialTab={driveDialog.tab}
+            activeMode={activeMode}
+            activeFolderId={driveDialog.folderId}
+            onClose={() => setDriveDialog(null)}
+          />
+        ) : null}
         {storageViewerOpen ? <IndexedDbViewerDialog onClose={() => setStorageViewerOpen(false)} /> : null}
         {confirmClear ? (
           <Confirm
