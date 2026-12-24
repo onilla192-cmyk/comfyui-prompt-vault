@@ -1,3 +1,4 @@
+import { normalizeLoras } from "./lora-models";
 import {
   type Dataset,
   type Folder,
@@ -100,6 +101,9 @@ export function normalizeVaultExportPayload(value: unknown): VaultExportPayload 
                             typeof item.videoPrompts[2] === "string" ? item.videoPrompts[2] : "",
                           ],
                         }
+                      : {}),
+                    ...(Array.isArray(item.loras) && normalizeLoras(item.loras).length > 0
+                      ? { loras: normalizeLoras(item.loras) }
                       : {}),
                     ...(item.favorited ? { favorited: true } : {}),
                     ...(item.fromPreset ? { fromPreset: true } : {}),

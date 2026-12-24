@@ -28,12 +28,14 @@ import {
 } from "./db";
 import { isVaultExportPayload, normalizeVaultExportPayload } from "./backup-format";
 import { pruneCardIdsFromLibraryFolders } from "./library-folder-refs";
+import { normalizeLoras } from "./lora-models";
 import {
   LIBRARY_FOLDERS_KEY,
   UI_KEY,
   type Dataset,
   type Folder,
   type LibraryFolder,
+  type LoraSelection,
   type Preset,
   type Screen,
   type Thumbnail,
@@ -91,6 +93,7 @@ type State = {
   updateCardPrompt: (id: string, prompt: string) => void;
   updateCardHookedPrompts: (id: string, hookedPrompts: string) => void;
   updateCardVideoPrompts: (id: string, videoPrompts: string[]) => void;
+  updateCardLoras: (id: string, loras: LoraSelection[]) => void;
   toggleCardFavorite: (id: string) => void;
   setCardsFavorite: (ids: string[], favorited: boolean) => void;
   setCardImage: (
@@ -509,6 +512,20 @@ export const useVault = create<State>((set, get) => ({
         if (item.id !== id) return item;
         if (hasAny) return { ...item, videoPrompts: normalized };
         const { videoPrompts: _removed, ...rest } = item;
+        return rest;
+      }),
+    }));
+    writeDatasets(datasets);
+    set({ datasets });
+  },
+  updateCardLoras: (id, loras) => {
+    const cleaned = normalizeLoras(loras);
+    const datasets = get().datasets.map((page) => ({
+      ...page,
+      items: page.items.map((item) => {
+        if (item.id !== id) return item;
+        if (cleaned.length > 0) return { ...item, loras: cleaned };
+        const { loras: _removed, ...rest } = item;
         return rest;
       }),
     }));

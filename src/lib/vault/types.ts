@@ -8,12 +8,19 @@ export type MediaRef = {
   sourceVideoName?: string;
 };
 
+export type LoraSelection = {
+  id: string;
+  name: string;
+  strength: number;
+};
+
 export type VaultItem = {
   id: string;
   name: string;
   prompt: string;
   hookedPrompts?: string;
   videoPrompts?: string[];
+  loras?: LoraSelection[];
   favorited?: boolean;
   fromPreset?: boolean;
   images: MediaRef[];

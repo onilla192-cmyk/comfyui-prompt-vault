@@ -15,8 +15,9 @@ import { getDesktopLayoutDefinition, useDesktopLayoutState, useIsDesktop } from 
 import { useFolderThemeState } from "@/lib/vault/folder-theme";
 import { allCards, useVault, visibleVaultCards } from "@/lib/vault/store";
 import { cardDepthHandlers } from "@/lib/vault/use-card-depth";
-import type { VaultItem } from "@/lib/vault/types";
-import { ArrowLeft, Check, ChevronLeft, ChevronRight, Copy, Film, Image as ImageIcon, ImagePlus, Layers, Link2, Maximize2, Menu, Minimize2, Star, Trash2, Upload, Video, X } from "lucide-react";
+import { formatLoraStrength, normalizeLoras } from "@/lib/vault/lora-models";
+import type { LoraSelection, VaultItem } from "@/lib/vault/types";
+import { ArrowLeft, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Film, Image as ImageIcon, ImagePlus, Layers, Link2, Maximize2, Menu, Minimize2, Star, Trash2, Upload, Video, X } from "lucide-react";
 import { CardThemesPage } from "./card-themes-page";
 import { DesktopLayoutsPage } from "./desktop-layouts-page";
 import { DesktopShell, type DesktopWorkspaceActions, type WorkspaceMode } from "./desktop-shells";
@@ -26,6 +27,7 @@ import { IndexedDbViewerDialog } from "./indexeddb-viewer";
 import { LibraryExportDialog } from "./library-export-dialog";
 import { LibrarySelectPill, SelectCheckbox } from "./library-command-pill";
 import { LibraryFoldersView, getActiveLibraryFolderId } from "./library-folders";
+import { LoraPickerPage } from "./lora-picker-page";
 import { PresetDetailView } from "./preset-detail-view";
 import { PresetsWorkspace } from "./presets-workspace";
 import { VideoFrameStudio } from "./video-frame-studio";
@@ -568,6 +570,7 @@ function Thumb({ item }: { item: VaultItem }) {
   const inView = useMediaInView(thumbRef, { enabled: Boolean(key) });
   const url = useCulledBlobUrl(key, inView);
   const videoPromptCount = countFilledVideoPrompts(item.videoPrompts);
+  const loraCount = normalizeLoras(item.loras).length;
   return (
     <>
       <span ref={thumbRef} className="thumb card-depth-media">
@@ -584,15 +587,29 @@ function Thumb({ item }: { item: VaultItem }) {
             <span>MP4</span>
           </span>
         ) : null}
-        {videoPromptCount > 0 ? (
-          <span
-            title={`${videoPromptCount} video prompt${videoPromptCount === 1 ? "" : "s"}`}
-            aria-label={`${videoPromptCount} video prompt${videoPromptCount === 1 ? "" : "s"}`}
-            className="absolute right-1.5 bottom-1.5 inline-flex items-center gap-1 rounded-md border border-[#0a84ff]/50 bg-black/78 px-1.5 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-[#70b8ff] shadow-[0_2px_8px_rgba(0,0,0,0.45)] backdrop-blur-xs"
-          >
-            <Video className="size-3 shrink-0" />
-            <span className="tabular-nums">{videoPromptCount}</span>
-          </span>
+        {loraCount > 0 || videoPromptCount > 0 ? (
+          <div className="absolute right-1.5 bottom-1.5 flex items-center gap-1">
+            {loraCount > 0 ? (
+              <span
+                title={`${loraCount} LoRA model${loraCount === 1 ? "" : "s"}`}
+                aria-label={`${loraCount} LoRA model${loraCount === 1 ? "" : "s"}`}
+                className="inline-flex items-center gap-1 rounded-md border border-[#c084fc]/50 bg-black/78 px-1.5 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-[#d8b4fe] shadow-[0_2px_8px_rgba(0,0,0,0.45)] backdrop-blur-xs"
+              >
+                <BookOpen className="size-3 shrink-0" />
+                <span className="tabular-nums">{loraCount}</span>
+              </span>
+            ) : null}
+            {videoPromptCount > 0 ? (
+              <span
+                title={`${videoPromptCount} video prompt${videoPromptCount === 1 ? "" : "s"}`}
+                aria-label={`${videoPromptCount} video prompt${videoPromptCount === 1 ? "" : "s"}`}
+                className="inline-flex items-center gap-1 rounded-md border border-[#0a84ff]/50 bg-black/78 px-1.5 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-[#70b8ff] shadow-[0_2px_8px_rgba(0,0,0,0.45)] backdrop-blur-xs"
+              >
+                <Video className="size-3 shrink-0" />
+                <span className="tabular-nums">{videoPromptCount}</span>
+              </span>
+            ) : null}
+          </div>
         ) : null}
       </span>
       <span className="card-caption min-w-0 text-left">
@@ -1285,6 +1302,7 @@ function CardDetail({ id }: { id: string }) {
   const updateCardPrompt = useVault((s) => s.updateCardPrompt);
   const updateCardHookedPrompts = useVault((s) => s.updateCardHookedPrompts);
   const updateCardVideoPrompts = useVault((s) => s.updateCardVideoPrompts);
+  const updateCardLoras = useVault((s) => s.updateCardLoras);
   const toggleCardFavorite = useVault((s) => s.toggleCardFavorite);
   const setCardImage = useVault((s) => s.setCardImage);
   const updateCardPoster = useVault((s) => s.updateCardPoster);
@@ -1307,6 +1325,9 @@ function CardDetail({ id }: { id: string }) {
     normalizeVideoPrompts(item?.videoPrompts),
   );
   const [videoPromptSlot, setVideoPromptSlot] = useState<0 | 1 | 2>(0);
+  const [selectedLoras, setSelectedLoras] = useState<LoraSelection[]>(() =>
+    normalizeLoras(item?.loras),
+  );
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -1323,6 +1344,8 @@ function CardDetail({ id }: { id: string }) {
   const [promptExpanded, setPromptExpanded] = useState(false);
   const [hookedExpanded, setHookedExpanded] = useState(false);
   const [videoExpanded, setVideoExpanded] = useState(false);
+  const [loraExpanded, setLoraExpanded] = useState(false);
+  const [loraTagsOpen, setLoraTagsOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const mediaFrameRef = useRef<HTMLDivElement>(null);
@@ -1366,6 +1389,14 @@ function CardDetail({ id }: { id: string }) {
   useEffect(() => {
     setVideoPrompts(normalizeVideoPrompts(item?.videoPrompts));
   }, [item?.videoPrompts, item?.id]);
+
+  useEffect(() => {
+    setSelectedLoras(normalizeLoras(item?.loras));
+  }, [item?.loras, item?.id]);
+
+  useEffect(() => {
+    setLoraTagsOpen(false);
+  }, [item?.id]);
 
   useEffect(() => {
     if (!promptExpanded) return;
@@ -1975,7 +2006,95 @@ function CardDetail({ id }: { id: string }) {
                     </span>
                   ) : null}
                 </button>
+                <button
+                  type="button"
+                  aria-label={
+                    selectedLoras.length > 0
+                      ? `Open LoRA models (${selectedLoras.length} selected)`
+                      : "Open LoRA models"
+                  }
+                  title={
+                    selectedLoras.length > 0
+                      ? `LoRA models (${selectedLoras.length} selected)`
+                      : "LoRA models"
+                  }
+                  onClick={() => setLoraExpanded(true)}
+                  className={`inline-flex shrink-0 items-center justify-center gap-1.5 border-l border-white/[0.08] px-3.5 py-2.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0a84ff] sm:px-4 ${
+                    selectedLoras.length > 0
+                      ? "bg-[#0a84ff]/20 text-[#66b2ff] hover:bg-[#0a84ff]/28"
+                      : "bg-[#19191c] text-[#98989f] hover:bg-[#232327] hover:text-[#f5f5f7]"
+                  }`}
+                >
+                  <BookOpen className="size-4 shrink-0" />
+                  {selectedLoras.length > 0 ? (
+                    <span className="text-[12px] font-semibold tabular-nums text-[#e5f1ff]">
+                      {selectedLoras.length}
+                    </span>
+                  ) : null}
+                </button>
               </div>
+              {selectedLoras.length > 0 ? (
+                <div className="border-b border-white/[0.08] bg-[#18181b]">
+                  <button
+                    type="button"
+                    aria-expanded={loraTagsOpen}
+                    onClick={() => setLoraTagsOpen((open) => !open)}
+                    className="flex w-full items-center justify-between gap-3 px-4 py-2 text-left transition-colors hover:bg-white/[0.04] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0a84ff] sm:px-5"
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-2">
+                      <BookOpen className="size-3.5 shrink-0 text-[#66b2ff]" />
+                      <span className="truncate text-[12.5px] font-medium text-[#e5e5ea]">
+                        LoRA Models
+                      </span>
+                      <span className="text-[11.5px] tabular-nums text-[#8e8e93]">
+                        · {selectedLoras.length}
+                      </span>
+                    </span>
+                    <ChevronDown
+                      className={`size-4 shrink-0 text-[#8e8e93] transition-transform duration-150 ${
+                        loraTagsOpen ? "rotate-180 text-[#66b2ff]" : ""
+                      }`}
+                    />
+                  </button>
+                  {loraTagsOpen ? (
+                    <div
+                      aria-label="Selected LoRA models"
+                      className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] px-4 py-2 sm:px-5"
+                    >
+                      {selectedLoras.map((lora) => (
+                        <span
+                          key={lora.id}
+                          className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-[#0a84ff]/30 bg-[#0a84ff]/12 py-0.5 pr-1 pl-2 font-mono text-[11.5px] text-[#dceeff]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setLoraExpanded(true)}
+                            title={`Edit ${lora.name}`}
+                            className="min-w-0 truncate text-left hover:text-white"
+                          >
+                            {lora.name}
+                            <span className="ml-1.5 font-semibold tabular-nums text-[#66b2ff]">
+                              {formatLoraStrength(lora.strength)}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${lora.name}`}
+                            onClick={() => {
+                              const next = selectedLoras.filter((entry) => entry.id !== lora.id);
+                              setSelectedLoras(next);
+                              updateCardLoras(id, next);
+                            }}
+                            className="grid size-4 shrink-0 place-items-center rounded text-[#8ac4ff] transition-colors hover:bg-white/[0.12] hover:text-white"
+                          >
+                            <X className="size-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
               <button
                 type="button"
                 aria-label="Open full-screen prompt editor"
@@ -2227,6 +2346,18 @@ function CardDetail({ id }: { id: string }) {
             document.body,
           )
         : null}
+
+      {/* Fullscreen LoRA Models Selector */}
+      {loraExpanded ? (
+        <LoraPickerPage
+          selected={selectedLoras}
+          onChange={(next) => {
+            setSelectedLoras(next);
+            updateCardLoras(id, next);
+          }}
+          onClose={() => setLoraExpanded(false)}
+        />
+      ) : null}
 
       {/* Fullscreen Image Lightbox */}
       {lightboxOpen && url && !isVideo && typeof document !== "undefined"

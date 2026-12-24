@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
+  BookOpen,
   Check,
   CheckSquare,
   Copy,
@@ -31,6 +32,7 @@ import {
   type DesktopLayoutId,
 } from "@/lib/vault/desktop-layout";
 import { useLibraryFolderCardIds } from "@/lib/vault/library-folder-refs";
+import { normalizeLoras } from "@/lib/vault/lora-models";
 import { allCards, useVault, visibleVaultCards } from "@/lib/vault/store";
 import { LIBRARY_FOLDERS_KEY, type VaultItem } from "@/lib/vault/types";
 import { LibrarySelectPill } from "./library-command-pill";
@@ -134,6 +136,7 @@ function InspectorMedia({ item }: { item: VaultItem }) {
         (entry) => typeof entry === "string" && entry.trim().length > 0,
       ).length
     : 0;
+  const loraCount = normalizeLoras(item.loras).length;
 
   return (
     <div
@@ -153,15 +156,29 @@ function InspectorMedia({ item }: { item: VaultItem }) {
           <span>MP4</span>
         </span>
       ) : null}
-      {videoPromptCount > 0 ? (
-        <span
-          title={`${videoPromptCount} video prompt${videoPromptCount === 1 ? "" : "s"}`}
-          aria-label={`${videoPromptCount} video prompt${videoPromptCount === 1 ? "" : "s"}`}
-          className="absolute right-2.5 bottom-2.5 inline-flex items-center gap-1 rounded-md border border-[#0a84ff]/50 bg-black/78 px-1.5 py-0.5 text-[10.5px] font-semibold text-[#70b8ff] backdrop-blur-xs"
-        >
-          <Video className="size-3 shrink-0" />
-          <span className="tabular-nums">{videoPromptCount}</span>
-        </span>
+      {loraCount > 0 || videoPromptCount > 0 ? (
+        <div className="absolute right-2.5 bottom-2.5 flex items-center gap-1">
+          {loraCount > 0 ? (
+            <span
+              title={`${loraCount} LoRA model${loraCount === 1 ? "" : "s"}`}
+              aria-label={`${loraCount} LoRA model${loraCount === 1 ? "" : "s"}`}
+              className="inline-flex items-center gap-1 rounded-md border border-[#c084fc]/50 bg-black/78 px-1.5 py-0.5 text-[10.5px] font-semibold text-[#d8b4fe] shadow-[0_2px_8px_rgba(0,0,0,0.45)] backdrop-blur-xs"
+            >
+              <BookOpen className="size-3 shrink-0" />
+              <span className="tabular-nums">{loraCount}</span>
+            </span>
+          ) : null}
+          {videoPromptCount > 0 ? (
+            <span
+              title={`${videoPromptCount} video prompt${videoPromptCount === 1 ? "" : "s"}`}
+              aria-label={`${videoPromptCount} video prompt${videoPromptCount === 1 ? "" : "s"}`}
+              className="inline-flex items-center gap-1 rounded-md border border-[#0a84ff]/50 bg-black/78 px-1.5 py-0.5 text-[10.5px] font-semibold text-[#70b8ff] shadow-[0_2px_8px_rgba(0,0,0,0.45)] backdrop-blur-xs"
+            >
+              <Video className="size-3 shrink-0" />
+              <span className="tabular-nums">{videoPromptCount}</span>
+            </span>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
