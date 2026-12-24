@@ -15,6 +15,7 @@ import { ArrowLeft, Check, ChevronLeft, ChevronRight, Cloud, Copy, Download, Fil
 import { CloudAccountMenuSection, CloudAvatar } from "./cloud-account-menu";
 import { ErrorBoundary } from "./error-boundary";
 import { IndexedDbViewerDialog } from "./indexeddb-viewer";
+import { LibrarySelectPill, SelectCheckbox } from "./library-command-pill";
 import { LibraryFoldersView } from "./library-folders";
 import { PresetDetailView } from "./preset-detail-view";
 import { PresetsWorkspace } from "./presets-workspace";
@@ -384,7 +385,7 @@ function VaultGrid({ favoritesOnly = false }: { favoritesOnly?: boolean }) {
   const quotaBlocked = !!cloudUser && syncStatus === "error" && !!syncError;
 
   return (
-    <section className={grid ? "board is-grid mt-0!" : "mt-0"}>
+    <section className={`${grid ? "board is-grid mt-0!" : "mt-0"}${selectMode ? " pb-16" : ""}`}>
       {!favoritesOnly && quotaBlocked ? (
         <div
           className={`mb-3 flex flex-col gap-2 rounded-2xl border border-[#ff453a]/25 bg-[#ff453a]/10 px-4 py-3 text-xs text-[#ffb4ae] sm:flex-row sm:items-center sm:justify-between ${
@@ -423,17 +424,21 @@ function VaultGrid({ favoritesOnly = false }: { favoritesOnly?: boolean }) {
           </span>
         </button>
       )}
-      {cards.map((item) => (
-        <button
-          key={item.id}
-          type="button"
-          onClick={() => (selectMode ? toggleSelected(item.id) : setScreen({ name: "card", id: item.id }))}
-          {...depthHandlers}
-          className={`row card-depth${item.fromPreset ? " is-from-preset" : ""}${selected.includes(item.id) ? " bg-surface" : ""}`}
-        >
-          <Thumb item={item} />
-        </button>
-      ))}
+      {cards.map((item) => {
+        const isSelected = selected.includes(item.id);
+        return (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => (selectMode ? toggleSelected(item.id) : setScreen({ name: "card", id: item.id }))}
+            {...depthHandlers}
+            className={`row card-depth relative${item.fromPreset ? " is-from-preset" : ""}${isSelected ? " bg-surface ring-2 ring-inset ring-[#0a84ff]/80" : ""}${selectMode && !grid ? " is-select-list" : ""}`}
+          >
+            <Thumb item={item} />
+            {selectMode ? <SelectCheckbox checked={isSelected} grid={grid} /> : null}
+          </button>
+        );
+      })}
       {favoritesOnly && cards.length === 0 ? (
         <div
           className={`flex flex-col items-center justify-center rounded-2xl border border-white/[0.1] bg-[#1a1a1d] px-5 py-10 text-center ${
@@ -515,8 +520,6 @@ function VaultDock({
   const setScreen = useVault((s) => s.setScreen);
   const toggleSelect = useVault((s) => s.toggleSelect);
   const selectMode = useVault((s) => s.selectMode);
-  const selected = useVault((s) => s.selected);
-  const deleteCards = useVault((s) => s.deleteCards);
   const clearLibrary = useVault((s) => s.clearLibrary);
   const toggleGrid = useVault((s) => s.toggleLayout);
   const grid = useVault((s) => !!s.layouts.library);
@@ -653,14 +656,17 @@ function VaultDock({
                   </button>
                   <button
                     type="button"
-                    onClick={toggleSelect}
+                    onClick={() => {
+                      toggleSelect();
+                      closeMenu();
+                    }}
                     className={`flex min-h-[40px] items-center justify-center rounded-xl border px-3 text-[13px] font-medium transition-colors ${
                       selectMode
                         ? "border-[#0a84ff]/45 bg-[#0a84ff]/16 text-[#70b8ff]"
                         : "border-white/[0.08] bg-[#262629] text-[#f5f5f7] hover:bg-[#303034]"
                     }`}
                   >
-                    {selectMode ? "Cancel select" : "Select"}
+                    Select
                   </button>
                   <button
                     type="button"
@@ -672,20 +678,6 @@ function VaultDock({
                   >
                     IndexedDB viewer
                   </button>
-                  {selectMode ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        closeMenu();
-                        if (selected.length && confirm(`Delete ${selected.length} selected card${selected.length === 1 ? "" : "s"}?`)) {
-                          void deleteCards(selected);
-                        }
-                      }}
-                      className="col-span-2 flex min-h-[40px] items-center justify-center rounded-xl border border-[#ff453a]/35 bg-[#ff453a]/12 px-3 text-[13px] font-medium text-[#ff857e] transition-colors hover:bg-[#ff453a]/20"
-                    >
-                      Delete {selected.length || "selected"}
-                    </button>
-                  ) : null}
                   <button
                     type="button"
                     onClick={() => {
@@ -794,6 +786,7 @@ function DockShell({
           {pageNumber}
         </span>
       ) : null}
+      <LibrarySelectPill />
       <div className="dock-drawer-clip">
         <div
           role="menu"

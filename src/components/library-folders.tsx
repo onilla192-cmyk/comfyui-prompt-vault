@@ -18,6 +18,7 @@ import { deleteBlobs, newId, putBlob } from "@/lib/vault/db";
 import { useCulledBlobUrl, useMediaInView } from "@/lib/vault/media-culling";
 import { allCards, useVault } from "@/lib/vault/store";
 import { cardDepthHandlers } from "@/lib/vault/use-card-depth";
+import { SelectCheckbox } from "./library-command-pill";
 import { LIBRARY_FOLDERS_KEY, type LibraryFolder, type VaultItem } from "@/lib/vault/types";
 
 // Keeps the active folder open when navigating into a card detail view and back.
@@ -115,6 +116,9 @@ export function LibraryFoldersView({
 }) {
   const datasets = useVault((s) => s.datasets);
   const grid = useVault((s) => !!s.layouts.library);
+  const selectMode = useVault((s) => s.selectMode);
+  const selected = useVault((s) => s.selected);
+  const toggleSelected = useVault((s) => s.toggleSelected);
   const setScreen = useVault((s) => s.setScreen);
   const toast = useVault((s) => s.toast);
 
@@ -540,34 +544,40 @@ export function LibraryFoldersView({
         })}
 
         {/* Cards placed inside the open folder */}
-        {folderCards.map((item) => (
-          <div key={item.id} className="group relative">
-            <button
-              type="button"
-              onClick={() => setScreen({ name: "card", id: item.id })}
-              {...depthHandlers}
-              className={`row card-depth w-full${item.fromPreset ? " is-from-preset" : ""}${!grid ? " pr-10" : ""}`}
-            >
-              {renderThumb(item)}
-            </button>
-            <button
-              type="button"
-              aria-label={`Remove ${item.name || "card"} from folder`}
-              title="Remove from folder"
-              onClick={(event) => {
-                event.stopPropagation();
-                removeCardFromActiveFolder(item.id);
-              }}
-              className={`absolute grid size-7 place-items-center rounded-lg border border-white/[0.12] bg-black/70 text-[#d1d1d6] backdrop-blur-xs transition-opacity hover:bg-[#ff453a] hover:text-white ${
-                grid
-                  ? "top-2 right-2 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
-                  : "top-1/2 right-2 -translate-y-1/2 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
-              }`}
-            >
-              <X className="size-3.5" />
-            </button>
-          </div>
-        ))}
+        {folderCards.map((item) => {
+          const isSelected = selected.includes(item.id);
+          return (
+            <div key={item.id} className="group relative">
+              <button
+                type="button"
+                onClick={() => (selectMode ? toggleSelected(item.id) : setScreen({ name: "card", id: item.id }))}
+                {...depthHandlers}
+                className={`row card-depth relative w-full${item.fromPreset ? " is-from-preset" : ""}${isSelected ? " bg-surface ring-2 ring-inset ring-[#0a84ff]/80" : ""}${!grid ? " is-select-list" : ""}`}
+              >
+                {renderThumb(item)}
+                {selectMode ? <SelectCheckbox checked={isSelected} grid={grid} /> : null}
+              </button>
+              {!selectMode ? (
+                <button
+                  type="button"
+                  aria-label={`Remove ${item.name || "card"} from folder`}
+                  title="Remove from folder"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    removeCardFromActiveFolder(item.id);
+                  }}
+                  className={`absolute grid size-7 place-items-center rounded-lg border border-white/[0.12] bg-black/70 text-[#d1d1d6] backdrop-blur-xs transition-opacity hover:bg-[#ff453a] hover:text-white ${
+                    grid
+                      ? "top-2 right-2 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+                      : "top-1/2 right-2 -translate-y-1/2 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+                  }`}
+                >
+                  <X className="size-3.5" />
+                </button>
+              ) : null}
+            </div>
+          );
+        })}
       </div>
 
       {/* Empty state inside an opened folder */}
@@ -581,7 +591,7 @@ export function LibraryFoldersView({
       ) : null}
 
       {/* Unified Floating Action Pill above the footer when inside a folder */}
-      {activeFolder && typeof document !== "undefined"
+      {activeFolder && !selectMode && typeof document !== "undefined"
         ? createPortal(
             <div
               role="toolbar"

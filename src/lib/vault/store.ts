@@ -175,6 +175,7 @@ type State = {
   toggleStarredOnly: () => void;
   toggleAutoSync: () => void;
   toggleSelect: () => void;
+  clearSelect: () => void;
   toggleSelected: (id: string) => void;
   setSelected: (ids: string[]) => void;
   importFile: (file: File, options: { useImages: boolean; usePrompts: boolean; skipDuplicates: boolean }) => Promise<string>;
@@ -183,6 +184,7 @@ type State = {
   updateCardPrompt: (id: string, prompt: string) => void;
   updateCardHookedPrompts: (id: string, hookedPrompts: string) => void;
   toggleCardFavorite: (id: string) => void;
+  setCardsFavorite: (ids: string[], favorited: boolean) => void;
   setCardImage: (id: string, file: File) => Promise<void>;
   clearCardImage: (id: string) => Promise<void>;
   deleteCards: (ids: string[]) => Promise<void>;
@@ -912,10 +914,12 @@ export const useVault = create<State>((set, get) => {
         current.name === "favorites" ||
         current.name === "blank" ||
         current.name === "presets";
+      const isLibraryView = (name: Screen["name"]) =>
+        name === "vault" || name === "favorites" || name === "blank";
+      const keepSelect = isLibraryView(current.name) && isLibraryView(screen.name);
       set({
         screen,
-        selectMode: false,
-        selected: [],
+        ...(keepSelect ? {} : { selectMode: false, selected: [] }),
         returnTo: openingDetail && fromList ? { screen: current, folderId: get().folderId } : get().returnTo,
       });
     },
@@ -960,6 +964,7 @@ export const useVault = create<State>((set, get) => {
       get().toast("Auto-sync turned on.");
     },
     toggleSelect: () => set({ selectMode: !get().selectMode, selected: [] }),
+    clearSelect: () => set({ selectMode: false, selected: [] }),
     toggleSelected: (id) =>
       set({
         selected: get().selected.includes(id) ? get().selected.filter((item) => item !== id) : [...get().selected, id],
@@ -1179,6 +1184,37 @@ export const useVault = create<State>((set, get) => {
       writeDatasets(datasets);
       set({ datasets });
       get().toast(nextFavorited ? "Moved to Favorites." : "Removed from Favorites.");
+    },
+    setCardsFavorite: (ids, favorited) => {
+      if (!ids.length) return;
+      const idSet = new Set(ids);
+      let updated = 0;
+      const datasets = get().datasets.map((page) => ({
+        ...page,
+        items: page.items.map((item) => {
+          if (!idSet.has(item.id)) return item;
+          updated += 1;
+          if (favorited) return { ...item, favorited: true };
+          const { favorited: _removed, ...rest } = item;
+          return rest;
+        }),
+      }));
+      if (get().cloudUser) {
+        set({ datasets });
+        scheduleAutoSync(true);
+      } else {
+        writeDatasets(datasets);
+        set({ datasets });
+      }
+      get().toast(
+        favorited
+          ? updated === 1
+            ? "Moved to Favorites."
+            : `${updated} cards moved to Favorites.`
+          : updated === 1
+            ? "Removed from Favorites."
+            : `${updated} cards removed from Favorites.`,
+      );
     },
     setCardImage: async (id, file) => {
       if (!isImageOrMp4(file)) throw new Error("Choose an image or an MP4 video.");
