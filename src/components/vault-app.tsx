@@ -761,24 +761,17 @@ function DockShell({ open, onClose, menu, bar }: { open: boolean; onClose: () =>
   }, [open, onClose]);
   return (
     <div className="dock-anchor w-full">
-      <div
-        aria-hidden={!open}
-        className={`dock-drawer-shell grid transition-[grid-template-rows,opacity,visibility] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-          open
-            ? "visible grid-rows-[1fr] opacity-100"
-            : "invisible pointer-events-none grid-rows-[0fr] opacity-0"
-        }`}
-      >
-        <div className="min-h-0 overflow-hidden">
-          <div
-            role="menu"
-            className="dock-drawer max-h-[min(76dvh,42rem)] overflow-y-auto overscroll-contain px-4 pt-2.5 pb-4 [touch-action:pan-y] sm:px-6"
-          >
-            {menu}
-          </div>
+      <div className="dock-drawer-clip">
+        <div
+          role="menu"
+          aria-hidden={!open}
+          inert={!open}
+          className={`dock-drawer max-h-[min(76dvh,42rem)] overflow-y-auto overscroll-contain px-4 pt-2.5 pb-4 [touch-action:pan-y] sm:px-6${open ? " is-open" : ""}`}
+        >
+          {menu}
         </div>
       </div>
-      <div className="dock-bar relative">{bar}</div>
+      <div className="dock-bar">{bar}</div>
     </div>
   );
 }
