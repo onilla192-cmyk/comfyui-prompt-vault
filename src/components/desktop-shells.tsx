@@ -20,6 +20,7 @@ import {
   Star,
   Trash2,
   Upload,
+  Video,
   X,
 } from "lucide-react";
 import { isVideoMime } from "@/lib/vault/db";
@@ -128,6 +129,11 @@ function InspectorMedia({ item }: { item: VaultItem }) {
   const key = isVideo ? media?.posterKey : media?.cacheKey;
   const inView = useMediaInView(ref, { enabled: Boolean(key) });
   const url = useCulledBlobUrl(key, inView);
+  const videoPromptCount = item.videoPrompts
+    ? [item.videoPrompts[0], item.videoPrompts[1], item.videoPrompts[2]].filter(
+        (entry) => typeof entry === "string" && entry.trim().length > 0,
+      ).length
+    : 0;
 
   return (
     <div
@@ -145,6 +151,16 @@ function InspectorMedia({ item }: { item: VaultItem }) {
         <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded-md bg-black/75 px-1.5 py-0.5 text-[10.5px] font-medium text-[#f5f5f7]">
           <Film className="size-3" />
           <span>MP4</span>
+        </span>
+      ) : null}
+      {videoPromptCount > 0 ? (
+        <span
+          title={`${videoPromptCount} video prompt${videoPromptCount === 1 ? "" : "s"}`}
+          aria-label={`${videoPromptCount} video prompt${videoPromptCount === 1 ? "" : "s"}`}
+          className="absolute right-2.5 bottom-2.5 inline-flex items-center gap-1 rounded-md border border-[#0a84ff]/50 bg-black/78 px-1.5 py-0.5 text-[10.5px] font-semibold text-[#70b8ff] backdrop-blur-xs"
+        >
+          <Video className="size-3 shrink-0" />
+          <span className="tabular-nums">{videoPromptCount}</span>
         </span>
       ) : null}
     </div>

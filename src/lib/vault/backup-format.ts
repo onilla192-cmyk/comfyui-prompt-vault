@@ -85,6 +85,16 @@ export function normalizeVaultExportPayload(value: unknown): VaultExportPayload 
                     ...(typeof item.hookedPrompts === "string" && item.hookedPrompts
                       ? { hookedPrompts: item.hookedPrompts }
                       : {}),
+                    ...(Array.isArray(item.videoPrompts) &&
+                    item.videoPrompts.some((v) => typeof v === "string" && v.trim().length > 0)
+                      ? {
+                          videoPrompts: [
+                            typeof item.videoPrompts[0] === "string" ? item.videoPrompts[0] : "",
+                            typeof item.videoPrompts[1] === "string" ? item.videoPrompts[1] : "",
+                            typeof item.videoPrompts[2] === "string" ? item.videoPrompts[2] : "",
+                          ],
+                        }
+                      : {}),
                     ...(item.favorited ? { favorited: true } : {}),
                     ...(item.fromPreset ? { fromPreset: true } : {}),
                     images,

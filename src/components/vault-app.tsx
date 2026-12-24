@@ -16,7 +16,7 @@ import { useFolderThemeState } from "@/lib/vault/folder-theme";
 import { allCards, useVault, visibleVaultCards } from "@/lib/vault/store";
 import { cardDepthHandlers } from "@/lib/vault/use-card-depth";
 import type { VaultItem } from "@/lib/vault/types";
-import { ArrowLeft, Check, ChevronLeft, ChevronRight, Copy, Film, Image as ImageIcon, ImagePlus, Layers, Link2, Maximize2, Menu, Minimize2, Star, Trash2, Upload, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, Copy, Film, Image as ImageIcon, ImagePlus, Layers, Link2, Maximize2, Menu, Minimize2, Star, Trash2, Upload, Video, X } from "lucide-react";
 import { CardThemesPage } from "./card-themes-page";
 import { DesktopLayoutsPage } from "./desktop-layouts-page";
 import { DesktopShell, type DesktopWorkspaceActions, type WorkspaceMode } from "./desktop-shells";
@@ -551,6 +551,15 @@ function VaultGrid({ favoritesOnly = false }: { favoritesOnly?: boolean }) {
   );
 }
 
+function normalizeVideoPrompts(value?: string[]): [string, string, string] {
+  return [value?.[0] ?? "", value?.[1] ?? "", value?.[2] ?? ""];
+}
+
+function countFilledVideoPrompts(value?: string[]): number {
+  if (!value) return 0;
+  return [value[0], value[1], value[2]].filter((entry) => typeof entry === "string" && entry.trim().length > 0).length;
+}
+
 function Thumb({ item }: { item: VaultItem }) {
   const thumbRef = useRef<HTMLSpanElement>(null);
   const media = item.images[0];
@@ -558,6 +567,7 @@ function Thumb({ item }: { item: VaultItem }) {
   const key = isVideo ? media?.posterKey : media?.cacheKey;
   const inView = useMediaInView(thumbRef, { enabled: Boolean(key) });
   const url = useCulledBlobUrl(key, inView);
+  const videoPromptCount = countFilledVideoPrompts(item.videoPrompts);
   return (
     <>
       <span ref={thumbRef} className="thumb card-depth-media">
@@ -572,6 +582,16 @@ function Thumb({ item }: { item: VaultItem }) {
           <span className="absolute top-2 left-2 inline-flex items-center gap-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[10.5px] font-medium text-[#f5f5f7] backdrop-blur-xs">
             <Film className="size-3" />
             <span>MP4</span>
+          </span>
+        ) : null}
+        {videoPromptCount > 0 ? (
+          <span
+            title={`${videoPromptCount} video prompt${videoPromptCount === 1 ? "" : "s"}`}
+            aria-label={`${videoPromptCount} video prompt${videoPromptCount === 1 ? "" : "s"}`}
+            className="absolute right-1.5 bottom-1.5 inline-flex items-center gap-1 rounded-md border border-[#0a84ff]/50 bg-black/78 px-1.5 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-[#70b8ff] shadow-[0_2px_8px_rgba(0,0,0,0.45)] backdrop-blur-xs"
+          >
+            <Video className="size-3 shrink-0" />
+            <span className="tabular-nums">{videoPromptCount}</span>
           </span>
         ) : null}
       </span>
@@ -1254,6 +1274,7 @@ function CardDetail({ id }: { id: string }) {
   const updateCardTitle = useVault((s) => s.updateCardTitle);
   const updateCardPrompt = useVault((s) => s.updateCardPrompt);
   const updateCardHookedPrompts = useVault((s) => s.updateCardHookedPrompts);
+  const updateCardVideoPrompts = useVault((s) => s.updateCardVideoPrompts);
   const toggleCardFavorite = useVault((s) => s.toggleCardFavorite);
   const setCardImage = useVault((s) => s.setCardImage);
   const updateCardPoster = useVault((s) => s.updateCardPoster);
@@ -1272,6 +1293,10 @@ function CardDetail({ id }: { id: string }) {
   const [title, setTitle] = useState(item?.name ?? "");
   const [prompt, setPrompt] = useState(item?.prompt ?? "");
   const [hookedPrompts, setHookedPrompts] = useState(item?.hookedPrompts ?? "");
+  const [videoPrompts, setVideoPrompts] = useState<[string, string, string]>(() =>
+    normalizeVideoPrompts(item?.videoPrompts),
+  );
+  const [videoPromptSlot, setVideoPromptSlot] = useState<0 | 1 | 2>(0);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -1283,22 +1308,28 @@ function CardDetail({ id }: { id: string }) {
   const [copied, setCopied] = useState(false);
   const [copiedAll, setCopiedAll] = useState(false);
   const [hookedCopied, setHookedCopied] = useState(false);
+  const [videoCopied, setVideoCopied] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [promptExpanded, setPromptExpanded] = useState(false);
   const [hookedExpanded, setHookedExpanded] = useState(false);
+  const [videoExpanded, setVideoExpanded] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const mediaFrameRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const fullscreenTextareaRef = useRef<HTMLTextAreaElement>(null);
   const hookedTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const videoTextareaRef = useRef<HTMLTextAreaElement>(null);
   const copiedTimerRef = useRef<number | null>(null);
   const copiedAllTimerRef = useRef<number | null>(null);
   const hookedCopiedTimerRef = useRef<number | null>(null);
+  const videoCopiedTimerRef = useRef<number | null>(null);
 
   const activeImage = item?.images[0] ?? null;
   const isVideo = isVideoMime(activeImage?.mimeType);
   const hasHookedPrompts = hookedPrompts.trim().length > 0;
+  const videoPromptCount = countFilledVideoPrompts(videoPrompts);
+  const hasVideoPrompts = videoPromptCount > 0;
   const pageVisible = usePageVisible();
   useFullscreenMediaCover(lightboxOpen);
   const mediaInView = useMediaInView(mediaFrameRef, {
@@ -1320,6 +1351,10 @@ function CardDetail({ id }: { id: string }) {
   useEffect(() => {
     setHookedPrompts(item?.hookedPrompts ?? "");
   }, [item?.hookedPrompts, item?.id]);
+
+  useEffect(() => {
+    setVideoPrompts(normalizeVideoPrompts(item?.videoPrompts));
+  }, [item?.videoPrompts, item?.id]);
 
   useEffect(() => {
     if (!promptExpanded) return;
@@ -1360,6 +1395,25 @@ function CardDetail({ id }: { id: string }) {
   }, [hookedExpanded]);
 
   useEffect(() => {
+    if (!videoExpanded) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const el = videoTextareaRef.current;
+    if (el) {
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setVideoExpanded(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [videoExpanded]);
+
+  useEffect(() => {
     if (!lightboxOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setLightboxOpen(false);
@@ -1373,6 +1427,7 @@ function CardDetail({ id }: { id: string }) {
       if (copiedTimerRef.current) window.clearTimeout(copiedTimerRef.current);
       if (copiedAllTimerRef.current) window.clearTimeout(copiedAllTimerRef.current);
       if (hookedCopiedTimerRef.current) window.clearTimeout(hookedCopiedTimerRef.current);
+      if (videoCopiedTimerRef.current) window.clearTimeout(videoCopiedTimerRef.current);
     };
   }, []);
 
@@ -1436,6 +1491,29 @@ function CardDetail({ id }: { id: string }) {
       }
       toast("Hooked prompts copied.");
     });
+  }
+
+  function handleCopyVideoPrompt() {
+    navigator.vibrate?.(15);
+    const activeText = videoPrompts[videoPromptSlot];
+    setVideoCopied(true);
+    if (videoCopiedTimerRef.current) window.clearTimeout(videoCopiedTimerRef.current);
+    videoCopiedTimerRef.current = window.setTimeout(() => setVideoCopied(false), 1500);
+    void copyCardText(activeText).then((ok) => {
+      if (!ok) {
+        setVideoCopied(false);
+        toast("Could not copy video prompt.", true);
+        return;
+      }
+      toast(`Video prompt ${videoPromptSlot + 1} copied.`);
+    });
+  }
+
+  function handleVideoPromptChange(slot: 0 | 1 | 2, value: string) {
+    const next: [string, string, string] = [...videoPrompts] as [string, string, string];
+    next[slot] = value;
+    setVideoPrompts(next);
+    updateCardVideoPrompts(id, next);
   }
 
   function handleImageUpload(file: File | null) {
@@ -1765,31 +1843,59 @@ function CardDetail({ id }: { id: string }) {
             </div>
           </section>
 
-          {/* Right Column: Hooked Prompts Subheader + Click-to-Expand Prompt Box */}
+          {/* Right Column: Hooked Prompts + Video Camera Button + Click-to-Expand Prompt Box */}
           <section aria-label="Prompt editor" className="flex flex-col">
             <div className="flex flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#1c1c1e] transition-colors hover:border-white/[0.2]">
-              <button
-                type="button"
-                aria-label="Open Hooked Prompts"
-                onClick={() => setHookedExpanded(true)}
-                className={`flex w-full items-center justify-between gap-3 border-b px-4 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0a84ff] sm:px-5 ${
-                  hasHookedPrompts
-                    ? "border-[#0a84ff]/35 bg-[#0a84ff]/20 hover:bg-[#0a84ff]/28"
-                    : "border-white/[0.08] bg-[#19191c] hover:bg-[#232327]"
-                }`}
-              >
-                <span className="inline-flex min-w-0 items-center gap-2">
-                  <Link2 className={`size-3.5 shrink-0 ${hasHookedPrompts ? "text-[#66b2ff]" : "text-[#98989f]"}`} />
-                  <span
-                    className={`truncate text-[13px] ${
-                      hasHookedPrompts ? "font-semibold text-[#e5f1ff]" : "font-medium text-[#e5e5ea]"
-                    }`}
-                  >
-                    Hooked Prompts
+              <div className="flex items-stretch border-b border-white/[0.08]">
+                <button
+                  type="button"
+                  aria-label="Open Hooked Prompts"
+                  onClick={() => setHookedExpanded(true)}
+                  className={`flex min-w-0 flex-1 items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0a84ff] sm:px-5 ${
+                    hasHookedPrompts
+                      ? "bg-[#0a84ff]/20 hover:bg-[#0a84ff]/28"
+                      : "bg-[#19191c] hover:bg-[#232327]"
+                  }`}
+                >
+                  <span className="inline-flex min-w-0 items-center gap-2">
+                    <Link2 className={`size-3.5 shrink-0 ${hasHookedPrompts ? "text-[#66b2ff]" : "text-[#98989f]"}`} />
+                    <span
+                      className={`truncate text-[13px] ${
+                        hasHookedPrompts ? "font-semibold text-[#e5f1ff]" : "font-medium text-[#e5e5ea]"
+                      }`}
+                    >
+                      Hooked Prompts
+                    </span>
                   </span>
-                </span>
-                <ChevronRight className={`size-4 shrink-0 ${hasHookedPrompts ? "text-[#66b2ff]" : "text-[#8e8e93]"}`} />
-              </button>
+                  <ChevronRight className={`size-4 shrink-0 ${hasHookedPrompts ? "text-[#66b2ff]" : "text-[#8e8e93]"}`} />
+                </button>
+                <button
+                  type="button"
+                  aria-label={
+                    hasVideoPrompts
+                      ? `Open video prompts (${videoPromptCount} saved)`
+                      : "Open video prompts"
+                  }
+                  title={
+                    hasVideoPrompts
+                      ? `Video prompts (${videoPromptCount}/3 filled)`
+                      : "Video prompts"
+                  }
+                  onClick={() => setVideoExpanded(true)}
+                  className={`inline-flex shrink-0 items-center justify-center gap-1.5 border-l border-white/[0.08] px-3.5 py-2.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0a84ff] sm:px-4 ${
+                    hasVideoPrompts
+                      ? "bg-[#0a84ff]/20 text-[#66b2ff] hover:bg-[#0a84ff]/28"
+                      : "bg-[#19191c] text-[#98989f] hover:bg-[#232327] hover:text-[#f5f5f7]"
+                  }`}
+                >
+                  <Video className="size-4 shrink-0" />
+                  {hasVideoPrompts ? (
+                    <span className="text-[12px] font-semibold tabular-nums text-[#e5f1ff]">
+                      {videoPromptCount}
+                    </span>
+                  ) : null}
+                </button>
+              </div>
               <button
                 type="button"
                 aria-label="Open full-screen prompt editor"
@@ -1939,6 +2045,102 @@ function CardDetail({ id }: { id: string }) {
                   setHookedPrompts(event.target.value);
                   updateCardHookedPrompts(id, event.target.value);
                 }}
+                className="min-h-0 flex-1 w-full resize-none bg-transparent p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] font-sans text-[16px] leading-[1.7] text-[#f5f5f7] placeholder:text-[#6e6e73] outline-none sm:p-6 lg:p-8"
+              />
+            </div>,
+            document.body,
+          )
+        : null}
+
+      {/* Fullscreen Video Prompts Editor (3 interchangeable prompt boxes) */}
+      {videoExpanded && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Video Prompts"
+              className="fixed inset-0 z-50 flex flex-col bg-[#161618] text-[#f5f5f7]"
+            >
+              <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#1c1c1e]/95 px-3.5 backdrop-blur-md sm:px-6">
+                <button
+                  type="button"
+                  onClick={() => setVideoExpanded(false)}
+                  className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-white/[0.11] bg-[#262629] px-3 text-[13px] font-semibold text-[#f5f5f7] transition-colors hover:bg-[#303034] sm:px-3.5"
+                >
+                  <Minimize2 className="size-4 text-[#98989f]" />
+                  <span className="hidden sm:inline">Done</span>
+                </button>
+
+                <div
+                  role="tablist"
+                  aria-label="Video prompt slots"
+                  className="inline-flex min-w-0 items-center gap-1 rounded-xl border border-white/[0.1] bg-[#141416] p-1"
+                >
+                  {([0, 1, 2] as const).map((slot) => {
+                    const active = videoPromptSlot === slot;
+                    const filled = videoPrompts[slot].trim().length > 0;
+                    return (
+                      <button
+                        key={slot}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => {
+                          setVideoPromptSlot(slot);
+                          setVideoCopied(false);
+                          window.requestAnimationFrame(() => {
+                            const el = videoTextareaRef.current;
+                            if (el) {
+                              el.focus();
+                              el.setSelectionRange(el.value.length, el.value.length);
+                            }
+                          });
+                        }}
+                        className={`relative inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] font-semibold transition-colors sm:px-3.5 ${
+                          active
+                            ? "bg-[#0a84ff] text-white shadow-[0_1px_6px_rgba(10,132,255,0.4)]"
+                            : "text-[#b0b0b6] hover:bg-white/[0.06] hover:text-[#f5f5f7]"
+                        }`}
+                      >
+                        <Video className="hidden size-3.5 shrink-0 sm:block" />
+                        <span>
+                          <span className="hidden sm:inline">Prompt </span>
+                          {slot + 1}
+                        </span>
+                        {filled ? (
+                          <span
+                            aria-hidden="true"
+                            className={`size-1.5 shrink-0 rounded-full ${
+                              active ? "bg-white" : "bg-[#0a84ff]"
+                            }`}
+                          />
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleCopyVideoPrompt}
+                  className={`inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-[13px] font-semibold transition-colors sm:px-3.5 ${
+                    videoCopied
+                      ? "border-[#30d158] bg-[#30d158] text-[#0b1f10]"
+                      : "border-white/[0.11] bg-[#262629] text-[#f5f5f7] hover:bg-[#303034]"
+                  }`}
+                >
+                  {videoCopied ? <Check className="size-4 stroke-[2.5]" /> : <Copy className="size-4" />}
+                  <span className="hidden sm:inline">{videoCopied ? "Copied" : "Copy"}</span>
+                </button>
+              </header>
+              <textarea
+                key={videoPromptSlot}
+                ref={videoTextareaRef}
+                autoFocus
+                value={videoPrompts[videoPromptSlot]}
+                aria-label={`Video prompt ${videoPromptSlot + 1}`}
+                placeholder={`Write or paste video prompt ${videoPromptSlot + 1}…`}
+                onChange={(event) => handleVideoPromptChange(videoPromptSlot, event.target.value)}
                 className="min-h-0 flex-1 w-full resize-none bg-transparent p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] font-sans text-[16px] leading-[1.7] text-[#f5f5f7] placeholder:text-[#6e6e73] outline-none sm:p-6 lg:p-8"
               />
             </div>,

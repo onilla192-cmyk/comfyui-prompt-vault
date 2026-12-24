@@ -90,6 +90,7 @@ type State = {
   updateCardTitle: (id: string, name: string) => void;
   updateCardPrompt: (id: string, prompt: string) => void;
   updateCardHookedPrompts: (id: string, hookedPrompts: string) => void;
+  updateCardVideoPrompts: (id: string, videoPrompts: string[]) => void;
   toggleCardFavorite: (id: string) => void;
   setCardsFavorite: (ids: string[], favorited: boolean) => void;
   setCardImage: (id: string, file: File, options?: { posterBlob?: Blob }) => Promise<void>;
@@ -486,6 +487,21 @@ export const useVault = create<State>((set, get) => ({
     const datasets = get().datasets.map((page) => ({
       ...page,
       items: page.items.map((item) => (item.id === id ? { ...item, hookedPrompts } : item)),
+    }));
+    writeDatasets(datasets);
+    set({ datasets });
+  },
+  updateCardVideoPrompts: (id, videoPrompts) => {
+    const normalized = [videoPrompts[0] ?? "", videoPrompts[1] ?? "", videoPrompts[2] ?? ""];
+    const hasAny = normalized.some((value) => value.trim().length > 0);
+    const datasets = get().datasets.map((page) => ({
+      ...page,
+      items: page.items.map((item) => {
+        if (item.id !== id) return item;
+        if (hasAny) return { ...item, videoPrompts: normalized };
+        const { videoPrompts: _removed, ...rest } = item;
+        return rest;
+      }),
     }));
     writeDatasets(datasets);
     set({ datasets });

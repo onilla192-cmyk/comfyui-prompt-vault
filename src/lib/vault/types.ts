@@ -11,6 +11,7 @@ export type VaultItem = {
   name: string;
   prompt: string;
   hookedPrompts?: string;
+  videoPrompts?: string[];
   favorited?: boolean;
   fromPreset?: boolean;
   images: MediaRef[];
