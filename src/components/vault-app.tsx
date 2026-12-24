@@ -16,8 +16,9 @@ import { ArrowLeft, Check, ChevronLeft, ChevronRight, Cloud, Copy, Download, Fil
 import { CloudAccountMenuSection, CloudAvatar } from "./cloud-account-menu";
 import { ErrorBoundary } from "./error-boundary";
 import { IndexedDbViewerDialog } from "./indexeddb-viewer";
+import { LibraryExportDialog } from "./library-export-dialog";
 import { LibrarySelectPill, SelectCheckbox } from "./library-command-pill";
-import { LibraryFoldersView } from "./library-folders";
+import { LibraryFoldersView, getActiveLibraryFolderId } from "./library-folders";
 import { PresetDetailView } from "./preset-detail-view";
 import { PresetsWorkspace } from "./presets-workspace";
 
@@ -534,6 +535,7 @@ function VaultDock({
   const savingToLocal = useVault((s) => s.savingToLocal);
   const transferCardsToLocal = useVault((s) => s.transferCardsToLocal);
   const [importing, setImporting] = useState(false);
+  const [exporting, setExporting] = useState<{ folderId: string | null } | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [storageViewerOpen, setStorageViewerOpen] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -652,6 +654,18 @@ function VaultDock({
                   </button>
                   <button
                     type="button"
+                    onClick={() => {
+                      closeMenu();
+                      setExporting({
+                        folderId: activeMode === "blank" ? getActiveLibraryFolderId() : null,
+                      });
+                    }}
+                    className="flex min-h-[40px] items-center justify-center rounded-xl border border-white/[0.08] bg-[#262629] px-3 text-[13px] font-medium text-[#f5f5f7] transition-colors hover:bg-[#303034]"
+                  >
+                    Export
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => toggleGrid("library")}
                     className={`flex min-h-[40px] items-center justify-center rounded-xl border px-3 text-[13px] font-medium transition-colors ${
                       grid
@@ -681,7 +695,7 @@ function VaultDock({
                       closeMenu();
                       setStorageViewerOpen(true);
                     }}
-                    className="flex min-h-[40px] items-center justify-center rounded-xl border border-white/[0.08] bg-[#262629] px-3 text-[13px] font-medium text-[#f5f5f7] transition-colors hover:bg-[#303034]"
+                    className="col-span-2 flex min-h-[40px] items-center justify-center rounded-xl border border-white/[0.08] bg-[#262629] px-3 text-[13px] font-medium text-[#f5f5f7] transition-colors hover:bg-[#303034]"
                   >
                     IndexedDB viewer
                   </button>
@@ -740,6 +754,13 @@ function VaultDock({
           }
         />
         {importing ? <ImportDialog onClose={() => setImporting(false)} /> : null}
+        {exporting ? (
+          <LibraryExportDialog
+            activeMode={activeMode}
+            activeFolderId={exporting.folderId}
+            onClose={() => setExporting(null)}
+          />
+        ) : null}
         {storageViewerOpen ? <IndexedDbViewerDialog onClose={() => setStorageViewerOpen(false)} /> : null}
         {confirmClear ? (
           <Confirm

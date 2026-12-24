@@ -24,6 +24,10 @@ import { LIBRARY_FOLDERS_KEY, type LibraryFolder, type VaultItem } from "@/lib/v
 // Keeps the active folder open when navigating into a card detail view and back.
 let lastOpenFolderId: string | null = null;
 
+export function getActiveLibraryFolderId(): string | null {
+  return lastOpenFolderId;
+}
+
 if (typeof window !== "undefined") {
   window.addEventListener("library-folders-updated", (event) => {
     const detail = (event as CustomEvent<{ openFolderId?: string | null }>).detail;
