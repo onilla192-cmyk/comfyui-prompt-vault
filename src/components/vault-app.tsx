@@ -8,6 +8,7 @@ import {
   usePageVisible,
   useVideoRelease,
 } from "@/lib/vault/media-culling";
+import { isVaultExportPayload, normalizeVaultExportPayload, summarizeVaultExportPayload } from "@/lib/vault/backup-format";
 import { useLibraryFolderCardIds } from "@/lib/vault/library-folder-refs";
 import { allCards, useVault, visibleVaultCards } from "@/lib/vault/store";
 import { cardDepthHandlers } from "@/lib/vault/use-card-depth";
@@ -840,9 +841,24 @@ function DockShell({
 
 function ImportDialog({ onClose }: { onClose: () => void }) {
   const importFile = useVault((s) => s.importFile);
+  const importBackup = useVault((s) => s.importBackup);
   const toast = useVault((s) => s.toast);
   const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<{ records: number; images: number } | null>(null);
+  const [preview, setPreview] = useState<
+    | { kind: "dataset"; records: number; images: number }
+    | {
+        kind: "backup";
+        label: string;
+        exportedAt: string;
+        cards: number;
+        libraryFolders: number;
+        presets: number;
+        presetFolders: number;
+        blobs: number;
+        totalBlobBytes: number;
+      }
+    | null
+  >(null);
   const [error, setError] = useState("");
   const [useImages, setUseImages] = useState(true);
   const [usePrompts, setUsePrompts] = useState(true);
@@ -853,20 +869,32 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
     setError("");
     setFile(next);
     try {
+      const parsed = JSON.parse(await next.text()) as unknown;
+      if (isVaultExportPayload(parsed)) {
+        const normalized = normalizeVaultExportPayload(parsed);
+        setPreview({ kind: "backup", ...summarizeVaultExportPayload(normalized) });
+        return;
+      }
       const { validateDatasetFile } = await import("@/lib/vault/db");
-      const records = validateDatasetFile(JSON.parse(await next.text()));
-      setPreview({ records: records.length, images: records.reduce((sum, row) => sum + row.images.length, 0) });
+      const records = validateDatasetFile(parsed);
+      setPreview({
+        kind: "dataset",
+        records: records.length,
+        images: records.reduce((sum, row) => sum + row.images.length, 0),
+      });
     } catch (reason) {
       setPreview(null);
-      setError(reason instanceof Error ? reason.message : "Could not read that file.");
+      setError(reason instanceof SyntaxError ? "That file is not valid JSON." : reason instanceof Error ? reason.message : "Could not read that file.");
     }
   }
 
   return (
-    <Modal title="Import dataset" onClose={onClose}>
-      <p className="text-sm text-muted">JSON with an items array. Each item can include a prompt and data-URL images.</p>
-      <label className="mt-3 flex h-28 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-line text-sm text-muted">
-        {file ? file.name : "Choose a .json file"}
+    <Modal title="Import" onClose={onClose}>
+      <p className="text-sm text-muted">
+        Choose a Prompt Vault backup JSON or a dataset JSON with an items array.
+      </p>
+      <label className="mt-3 flex h-28 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-line px-4 text-center text-sm text-muted">
+        <span className="max-w-full truncate">{file ? file.name : "Choose a .json file"}</span>
         <input
           type="file"
           accept="application/json,.json"
@@ -878,7 +906,34 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
         />
       </label>
       {error ? <p className="mt-2 text-sm text-danger">{error}</p> : null}
-      {preview ? (
+      {preview?.kind === "backup" ? (
+        <div className="mt-3 space-y-3">
+          <div className="rounded-xl border border-[#0a84ff]/40 bg-[#0a84ff]/10 p-3 text-xs">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#70b8ff]">
+              Backup detected
+            </p>
+            <p className="mt-0.5 text-sm font-semibold text-[#f5f5f7]">{preview.label}</p>
+            <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 tabular-nums text-[#c7dff8]">
+              <span>{preview.cards} card{preview.cards === 1 ? "" : "s"}</span>
+              {preview.libraryFolders > 0 ? (
+                <span>{preview.libraryFolders} folder{preview.libraryFolders === 1 ? "" : "s"}</span>
+              ) : null}
+              <span>{preview.blobs} media</span>
+              {preview.presets > 0 ? (
+                <span>{preview.presets} preset{preview.presets === 1 ? "" : "s"}</span>
+              ) : null}
+              {preview.presetFolders > 0 ? (
+                <span>{preview.presetFolders} preset dir{preview.presetFolders === 1 ? "" : "s"}</span>
+              ) : null}
+            </div>
+          </div>
+          <label className="flex items-center gap-2 text-sm text-[#e5e5ea]">
+            <input type="checkbox" checked={skip} onChange={(event) => setSkip(event.target.checked)} />
+            <span>Skip cards and folders that already exist</span>
+          </label>
+        </div>
+      ) : null}
+      {preview?.kind === "dataset" ? (
         <div className="mt-3 space-y-2 text-sm">
           <p>
             {preview.records} records, {preview.images} images
@@ -901,21 +956,30 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
         <button
           type="button"
           disabled={!file || !preview || busy}
-          className="h-11 rounded-full bg-accent px-4 text-sm text-ink disabled:opacity-40"
+          className="h-11 rounded-full bg-accent px-4 text-sm font-semibold text-ink disabled:opacity-40"
           onClick={() => {
-            if (!file) return;
+            if (!file || !preview) return;
             setBusy(true);
-            void importFile(file, { useImages, usePrompts, skipDuplicates: skip })
+            const run =
+              preview.kind === "backup"
+                ? importBackup(file, { skipExisting: skip })
+                : importFile(file, { useImages, usePrompts, skipDuplicates: skip });
+            void run
               .then(() => onClose())
               .catch((reason: unknown) => {
-                const message = reason instanceof SyntaxError ? "That file is not valid JSON." : reason instanceof Error ? reason.message : "Import failed.";
+                const message =
+                  reason instanceof SyntaxError
+                    ? "That file is not valid JSON."
+                    : reason instanceof Error
+                      ? reason.message
+                      : "Import failed.";
                 setError(message);
                 toast(message, true);
               })
               .finally(() => setBusy(false));
           }}
         >
-          {busy ? "Importing…" : "Import"}
+          {busy ? "Importing…" : preview?.kind === "backup" ? "Restore backup" : "Import"}
         </button>
       </div>
     </Modal>

@@ -43,6 +43,7 @@ import {
   videoPosterBlob,
   writeDatasets,
 } from "./db";
+import { isVaultExportPayload, normalizeVaultExportPayload } from "./backup-format";
 import { pruneCardIdsFromLibraryFolders } from "./library-folder-refs";
 import {
   LIBRARY_FOLDERS_KEY,
@@ -180,6 +181,7 @@ type State = {
   toggleSelected: (id: string) => void;
   setSelected: (ids: string[]) => void;
   importFile: (file: File, options: { useImages: boolean; usePrompts: boolean; skipDuplicates: boolean }) => Promise<string>;
+  importBackup: (file: File, options: { skipExisting: boolean }) => Promise<string>;
   addCard: (prompt: string, file: File | null) => Promise<string>;
   updateCardTitle: (id: string, name: string) => void;
   updateCardPrompt: (id: string, prompt: string) => void;
@@ -972,7 +974,11 @@ export const useVault = create<State>((set, get) => {
       }),
     setSelected: (ids) => set({ selectMode: true, selected: ids }),
     importFile: async (file, options) => {
-      const parsed = validateDatasetFile(JSON.parse(await file.text()));
+      const raw = JSON.parse(await file.text()) as unknown;
+      if (isVaultExportPayload(raw)) {
+        return get().importBackup(file, { skipExisting: options.skipDuplicates });
+      }
+      const parsed = validateDatasetFile(raw);
       const user = get().cloudUser;
       if (user) {
         const known = new Set(
@@ -1041,6 +1047,252 @@ export const useVault = create<State>((set, get) => {
       });
       set({ datasets: readDatasets() });
       const summary = `Imported ${result.page.items.length} cards and ${result.images} images. ${result.duplicates} duplicates skipped, ${result.invalid} images skipped.`;
+      get().toast(summary);
+      return summary;
+    },
+    importBackup: async (file, options) => {
+      const payload = normalizeVaultExportPayload(JSON.parse(await file.text()));
+      const user = get().cloudUser;
+      const skipExisting = options.skipExisting;
+
+      // 1. Restore blobs into IndexedDB (preserving exact keys when local, scoping when signed in)
+      const blobKeyMap = new Map<string, string>();
+      const blobKeys = Object.keys(payload.blobs);
+      let restoredBlobs = 0;
+      let skippedBlobs = 0;
+      for (const oldKey of blobKeys) {
+        const entry = payload.blobs[oldKey];
+        try {
+          const targetKey = user && !oldKey.startsWith(`cloud:${user.uid}:`) ? scopedKey(user, "media") : oldKey;
+          const existingBlob = skipExisting ? await getBlob(targetKey) : null;
+          if (existingBlob && targetKey === oldKey) {
+            blobKeyMap.set(oldKey, targetKey);
+            skippedBlobs += 1;
+            continue;
+          }
+          const blob = decodeDataUrl(entry.dataUrl);
+          await putBlob(targetKey, blob);
+          blobKeyMap.set(oldKey, targetKey);
+          restoredBlobs += 1;
+        } catch {
+          skippedBlobs += 1;
+        }
+      }
+
+      // 2. Merge datasets and cards additively without wiping existing data
+      const existingDatasets = get().datasets.map((page) => ({ ...page, items: [...page.items] }));
+      const existingCardIds = new Set(existingDatasets.flatMap((page) => page.items.map((item) => item.id)));
+      const cardIdMap = new Map<string, string>();
+      let restoredCards = 0;
+      let skippedCards = 0;
+      const touchedDatasetIds = new Set<string>();
+
+      for (const srcPage of payload.datasets) {
+        let targetPage = existingDatasets.find((page) => page.id === srcPage.id);
+        for (const srcItem of srcPage.items) {
+          if (existingCardIds.has(srcItem.id)) {
+            if (skipExisting) {
+              cardIdMap.set(srcItem.id, srcItem.id);
+              skippedCards += 1;
+              continue;
+            }
+          }
+          const isDuplicateCard = existingCardIds.has(srcItem.id);
+          const nextItemId = isDuplicateCard ? newId("item") : srcItem.id;
+          cardIdMap.set(srcItem.id, nextItemId);
+          existingCardIds.add(nextItemId);
+
+          const remappedImages: VaultItem["images"] = srcItem.images.map((img) => ({
+            ...img,
+            id: isDuplicateCard ? newId("ref") : img.id,
+            cacheKey: blobKeyMap.get(img.cacheKey) ?? img.cacheKey,
+            ...(img.posterKey ? { posterKey: blobKeyMap.get(img.posterKey) ?? img.posterKey } : {}),
+          }));
+
+          const nextItem: VaultItem = {
+            ...srcItem,
+            id: nextItemId,
+            images: remappedImages,
+          };
+
+          if (!targetPage) {
+            targetPage = {
+              id: srcPage.id,
+              name: srcPage.name,
+              importedAt: srcPage.importedAt,
+              items: [],
+            };
+            existingDatasets.push(targetPage);
+          }
+          targetPage.items.push(nextItem);
+          touchedDatasetIds.add(targetPage.id);
+          if (user) cloudArchived.cards.delete(nextItem.id);
+          restoredCards += 1;
+        }
+      }
+
+      if (user) {
+        for (const dsId of touchedDatasetIds) cloudArchived.datasets.delete(dsId);
+      } else if (restoredCards > 0) {
+        writeDatasets(existingDatasets);
+      }
+
+      // 3. Merge Library folders (preserving hierarchy & thumbnails)
+      let existingLibraryFolders: LibraryFolder[] = [];
+      try {
+        const rawFolders = localStorage.getItem(LIBRARY_FOLDERS_KEY);
+        if (rawFolders) {
+          const parsed = JSON.parse(rawFolders) as unknown;
+          if (Array.isArray(parsed)) {
+            existingLibraryFolders = parsed.filter(
+              (entry): entry is LibraryFolder => Boolean(entry && typeof entry === "object" && typeof (entry as LibraryFolder).id === "string"),
+            );
+          }
+        }
+      } catch {
+        existingLibraryFolders = [];
+      }
+
+      const existingFolderById = new Map(existingLibraryFolders.map((folder) => [folder.id, folder]));
+      const folderIdMap = new Map<string, string>();
+      const importedFolderIdSet = new Set(payload.libraryFolders.map((f) => f.id));
+
+      for (const srcFolder of payload.libraryFolders) {
+        if (existingFolderById.has(srcFolder.id) && skipExisting) {
+          folderIdMap.set(srcFolder.id, srcFolder.id);
+        } else {
+          folderIdMap.set(
+            srcFolder.id,
+            existingFolderById.has(srcFolder.id) ? newId("lfolder") : srcFolder.id,
+          );
+        }
+      }
+
+      const nextLibraryFolders = existingLibraryFolders.map((folder) => ({
+        ...folder,
+        cardIds: [...folder.cardIds],
+      }));
+      const nextFolderIndexById = new Map(nextLibraryFolders.map((folder, index) => [folder.id, index]));
+
+      let restoredFolders = 0;
+      let skippedFolders = 0;
+
+      for (const srcFolder of payload.libraryFolders) {
+        const mappedId = folderIdMap.get(srcFolder.id)!;
+        const mappedCardIds = Array.from(new Set(srcFolder.cardIds.map((id) => cardIdMap.get(id) ?? id)));
+        const mappedThumbKey = srcFolder.thumbnailKey
+          ? (blobKeyMap.get(srcFolder.thumbnailKey) ?? srcFolder.thumbnailKey)
+          : undefined;
+
+        const existingIdx = nextFolderIndexById.get(mappedId);
+        if (existingIdx !== undefined && skipExisting) {
+          const existing = nextLibraryFolders[existingIdx];
+          const mergedCards = Array.from(new Set([...existing.cardIds, ...mappedCardIds]));
+          nextLibraryFolders[existingIdx] = {
+            ...existing,
+            cardIds: mergedCards,
+            ...(!existing.thumbnailKey && mappedThumbKey ? { thumbnailKey: mappedThumbKey } : {}),
+          };
+          skippedFolders += 1;
+          continue;
+        }
+
+        const mappedParentId =
+          srcFolder.parentId && importedFolderIdSet.has(srcFolder.parentId)
+            ? (folderIdMap.get(srcFolder.parentId) ?? null)
+            : srcFolder.parentId && existingFolderById.has(srcFolder.parentId)
+              ? srcFolder.parentId
+              : null;
+
+        nextFolderIndexById.set(mappedId, nextLibraryFolders.length);
+        nextLibraryFolders.push({
+          id: mappedId,
+          name: srcFolder.name,
+          parentId: mappedParentId,
+          cardIds: mappedCardIds,
+          ...(mappedThumbKey ? { thumbnailKey: mappedThumbKey } : {}),
+          createdAt: srcFolder.createdAt,
+        });
+        restoredFolders += 1;
+      }
+
+      if (payload.libraryFolders.length > 0) {
+        localStorage.setItem(LIBRARY_FOLDERS_KEY, JSON.stringify(nextLibraryFolders));
+        const shouldResetRoot =
+          payload.scope?.type === "folder-category" || payload.scope?.type === "library-folder";
+        window.dispatchEvent(
+          new CustomEvent("library-folders-updated", {
+            detail: shouldResetRoot ? { openFolderId: null } : {},
+          }),
+        );
+      }
+
+      // 4. Merge Presets & Preset Folders if present in Full Backup
+      let restoredPresetFolders = 0;
+      const nextPresetFolders = [...get().folders];
+      const existingPresetFolderIds = new Set(nextPresetFolders.map((f) => f.id));
+      for (const folder of payload.presetFolders) {
+        if (existingPresetFolderIds.has(folder.id) && skipExisting) continue;
+        const cleanFolder: Folder = existingPresetFolderIds.has(folder.id)
+          ? { ...folder, id: newId("folder") }
+          : folder;
+        await saveFolder(cleanFolder);
+        nextPresetFolders.push(cleanFolder);
+        existingPresetFolderIds.add(cleanFolder.id);
+        if (user) cloudArchived.folders.delete(cleanFolder.id);
+        restoredPresetFolders += 1;
+      }
+
+      let restoredPresets = 0;
+      const nextPresets = [...get().presets];
+      const existingPresetIds = new Set(nextPresets.map((p) => p.id));
+      for (const preset of payload.presets) {
+        if (existingPresetIds.has(preset.id) && skipExisting) continue;
+        const cleanPresetRecord: Preset = existingPresetIds.has(preset.id)
+          ? { ...preset, id: newId("preset") }
+          : preset;
+        await savePreset(cleanPresetRecord);
+        nextPresets.push(cleanPresetRecord);
+        existingPresetIds.add(cleanPresetRecord.id);
+        if (user) cloudArchived.presets.delete(cleanPresetRecord.id);
+        restoredPresets += 1;
+      }
+
+      const targetScreen: Screen =
+        payload.scope?.type === "folder-category" || payload.scope?.type === "library-folder"
+          ? { name: "blank" }
+          : payload.scope?.type === "favorites"
+            ? { name: "favorites" }
+            : payload.scope?.type === "main-page"
+              ? { name: "vault" }
+              : get().screen;
+
+      set({
+        datasets: existingDatasets,
+        folders: nextPresetFolders,
+        presets: nextPresets,
+        screen: targetScreen,
+        selectMode: false,
+        selected: [],
+      });
+
+      if (user && (restoredCards > 0 || restoredPresets > 0 || restoredPresetFolders > 0)) {
+        scheduleAutoSync(true);
+      }
+
+      const parts: string[] = [];
+      if (restoredCards > 0 || skippedCards > 0) parts.push(`${restoredCards} card${restoredCards === 1 ? "" : "s"}`);
+      if (restoredFolders > 0 || skippedFolders > 0) parts.push(`${restoredFolders} folder${restoredFolders === 1 ? "" : "s"}`);
+      if (restoredBlobs > 0) parts.push(`${restoredBlobs} media`);
+      if (restoredPresets > 0) parts.push(`${restoredPresets} preset${restoredPresets === 1 ? "" : "s"}`);
+      if (restoredPresetFolders > 0) parts.push(`${restoredPresetFolders} preset dir${restoredPresetFolders === 1 ? "" : "s"}`);
+      const skippedTotal = skippedCards + skippedFolders + skippedBlobs;
+      const summary =
+        parts.length > 0
+          ? `Restored ${parts.join(", ")}${skippedTotal > 0 ? ` (${skippedTotal} already existed)` : ""}.`
+          : skippedTotal > 0
+            ? "Everything in this backup is already in your Library."
+            : "Backup imported.";
       get().toast(summary);
       return summary;
     },
