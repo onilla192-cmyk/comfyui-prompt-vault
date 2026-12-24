@@ -8,6 +8,7 @@ import {
   usePageVisible,
   useVideoRelease,
 } from "@/lib/vault/media-culling";
+import { useLibraryFolderCardIds } from "@/lib/vault/library-folder-refs";
 import { allCards, useVault, visibleVaultCards } from "@/lib/vault/store";
 import { cardDepthHandlers } from "@/lib/vault/use-card-depth";
 import type { VaultItem } from "@/lib/vault/types";
@@ -379,7 +380,9 @@ function VaultGrid({ favoritesOnly = false }: { favoritesOnly?: boolean }) {
   const syncError = useVault((s) => s.syncError);
   const syncNow = useVault((s) => s.syncNow);
   const [creating, setCreating] = useState(false);
-  const cards = visibleVaultCards(datasets, favoritesOnly);
+  const folderedCardIds = useLibraryFolderCardIds();
+  const rawCards = visibleVaultCards(datasets, favoritesOnly);
+  const cards = favoritesOnly ? rawCards : rawCards.filter((item) => !folderedCardIds.has(item.id));
   const depthHandlers = cardDepthHandlers({ maxTilt: grid ? 6 : 2.2, parallax: grid ? 5 : 2 });
   const newCardDepth = cardDepthHandlers({ maxTilt: grid ? 5 : 2, parallax: 0 });
   const quotaBlocked = !!cloudUser && syncStatus === "error" && !!syncError;

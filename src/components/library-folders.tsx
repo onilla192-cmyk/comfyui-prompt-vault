@@ -58,9 +58,10 @@ function readLibraryFolders(): LibraryFolder[] {
   }
 }
 
-function writeLibraryFolders(folders: LibraryFolder[]): void {
+function writeLibraryFolders(folders: LibraryFolder[], source?: "self"): void {
   try {
     localStorage.setItem(LIBRARY_FOLDERS_KEY, JSON.stringify(folders));
+    window.dispatchEvent(new CustomEvent("library-folders-updated", { detail: source ? { source } : {} }));
   } catch {
     // Ignore storage quota errors safely without deleting existing data.
   }
@@ -74,7 +75,7 @@ function appendCardToFolder(folderId: string, cardId: string): LibraryFolder[] {
       ? folder
       : { ...folder, cardIds: [...folder.cardIds, cardId] };
   });
-  writeLibraryFolders(next);
+  writeLibraryFolders(next, "self");
   return next;
 }
 
@@ -144,9 +145,10 @@ export function LibraryFoldersView({
 
   useEffect(() => {
     const onFoldersUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ openFolderId?: string | null; source?: string }>).detail;
+      if (detail?.source === "self") return;
       const next = readLibraryFolders();
       setFolders(next);
-      const detail = (event as CustomEvent<{ openFolderId?: string | null }>).detail;
       if (detail && "openFolderId" in detail) {
         setCurrentFolderId(detail.openFolderId ?? null);
       }
@@ -206,9 +208,17 @@ export function LibraryFoldersView({
     return counts;
   }, [folders]);
 
+  const allFolderedCardIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const folder of folders) {
+      for (const cardId of folder.cardIds) ids.add(cardId);
+    }
+    return ids;
+  }, [folders]);
+
   function commitFolders(next: LibraryFolder[]) {
     setFolders(next);
-    writeLibraryFolders(next);
+    writeLibraryFolders(next, "self");
   }
 
   function createFolder(name: string) {
@@ -674,7 +684,7 @@ export function LibraryFoldersView({
         <AddCardsModal
           folderName={activeFolder.name}
           cards={cards}
-          alreadyInFolder={new Set(activeFolder.cardIds)}
+          alreadyInFolder={allFolderedCardIds}
           onCancel={() => setAddCardsOpen(false)}
           onConfirm={addCardsToActiveFolder}
         />

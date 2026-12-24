@@ -43,6 +43,7 @@ import {
   videoPosterBlob,
   writeDatasets,
 } from "./db";
+import { pruneCardIdsFromLibraryFolders } from "./library-folder-refs";
 import {
   LIBRARY_FOLDERS_KEY,
   UI_KEY,
@@ -1333,6 +1334,9 @@ export const useVault = create<State>((set, get) => {
             item.images.flatMap((image) => (image.posterKey ? [image.cacheKey, image.posterKey] : [image.cacheKey])),
           ),
         );
+      }
+      if (removed.length > 0) {
+        pruneCardIdsFromLibraryFolders(new Set(removed.map((item) => item.id)));
       }
       const screen = get().screen;
       const leaving = screen.name === "card" && idSet.has(screen.id);
