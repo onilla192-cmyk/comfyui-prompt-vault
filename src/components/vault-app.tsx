@@ -24,28 +24,62 @@ export function VaultApp() {
   const initAuth = useVault((state) => state.initAuth);
   const notice = useVault((state) => state.notice);
   const screen = useVault((state) => state.screen);
+  const setScreen = useVault((state) => state.setScreen);
+  const [slideDir, setSlideDir] = useState<"prev" | "next" | null>(null);
 
   useEffect(() => {
     void boot();
     return initAuth();
   }, [boot, initAuth]);
 
+  const dockMode: "vault" | "favorites" | "blank" | null =
+    screen.name === "vault"
+      ? "vault"
+      : screen.name === "favorites"
+        ? "favorites"
+        : screen.name === "blank"
+          ? "blank"
+          : null;
+
+  function navigateCarousel(direction: "prev" | "next") {
+    if (!dockMode) return;
+    if (direction === "prev") {
+      if (dockMode === "vault") return;
+      setSlideDir("prev");
+      setScreen({ name: "vault" });
+      return;
+    }
+    if (dockMode === "blank") return;
+    setSlideDir("next");
+    setScreen({ name: "blank" });
+  }
+
   return (
     <ErrorBoundary>
       <div
-        className={`fixed inset-0 flex flex-col overflow-hidden text-fg ${
-          screen.name === "vault" || screen.name === "favorites" || screen.name === "blank" ? "bg-[#111113]" : "bg-bg"
+        className={`fixed inset-0 flex h-full w-full flex-col overflow-hidden text-fg ${
+          dockMode ? "bg-[#111113]" : "bg-bg"
         }`}
       >
         <div
-          className={`min-h-0 flex-1 overflow-x-hidden overscroll-contain [touch-action:pan-y] ${
+          className={`min-h-0 w-full flex-1 overflow-x-hidden overscroll-contain [touch-action:pan-y] ${
             screen.name === "presets" ? "overflow-y-hidden" : "overflow-y-auto"
           }`}
         >
           {screen.name === "card" ? <CardDetail id={screen.id} /> : null}
           {screen.name === "preset" ? <PresetDetailView id={screen.id} /> : null}
-          {screen.name === "vault" || screen.name === "favorites" || screen.name === "blank" || screen.name === "presets" ? <Library /> : null}
+          {dockMode || screen.name === "presets" ? <Library slideDir={slideDir} /> : null}
         </div>
+        {dockMode ? (
+          <VaultDock
+            activeMode={dockMode}
+            pageNumber={dockMode === "vault" ? 1 : dockMode === "blank" ? 2 : null}
+            canPrev={dockMode !== "vault"}
+            canNext={dockMode !== "blank"}
+            onPrev={() => navigateCarousel("prev")}
+            onNext={() => navigateCarousel("next")}
+          />
+        ) : null}
         {notice ? (
           <p
             role="status"
@@ -258,12 +292,11 @@ function PresetsAccountDropdown() {
   );
 }
 
-function Library() {
+function Library({ slideDir }: { slideDir: "prev" | "next" | null }) {
   const screen = useVault((s) => s.screen);
   const setScreen = useVault((s) => s.setScreen);
   const folderId = useVault((s) => s.folderId);
   const setFolderId = useVault((s) => s.setFolderId);
-  const [slideDir, setSlideDir] = useState<"prev" | "next" | null>(null);
   const mode: "presets" | "favorites" | "blank" | "vault" =
     screen.name === "presets"
       ? "presets"
@@ -273,24 +306,12 @@ function Library() {
           ? "blank"
           : "vault";
 
-  function navigateCarousel(direction: "prev" | "next") {
-    if (direction === "prev") {
-      if (mode === "vault") return;
-      setSlideDir("prev");
-      setScreen({ name: "vault" });
-      return;
-    }
-    if (mode === "blank") return;
-    setSlideDir("next");
-    setScreen({ name: "blank" });
-  }
-
   return (
     <div
       className={`flex w-full flex-col ${
         mode === "presets"
           ? "h-full min-h-0 overflow-hidden px-3 pt-2.5 pb-0 lg:px-7 lg:pt-5 lg:pb-6"
-          : "app-shell min-h-full px-5 pt-5 pb-28 sm:px-7"
+          : "app-shell min-h-0 px-5 pt-5 pb-6 sm:px-7"
       }`}
     >
       {mode === "presets" ? (
@@ -311,7 +332,7 @@ function Library() {
       ) : (
         <div
           key={mode}
-          className={`flex min-h-full flex-1 flex-col ${
+          className={`flex min-h-0 flex-1 flex-col ${
             slideDir === "next" ? "carousel-slide-next" : slideDir === "prev" ? "carousel-slide-prev" : ""
           }`}
         >
@@ -326,16 +347,6 @@ function Library() {
             <VaultGrid favoritesOnly={mode === "favorites"} />
           )}
         </div>
-      )}
-      {mode === "presets" ? null : (
-        <VaultDock
-          activeMode={mode}
-          pageNumber={mode === "vault" ? 1 : mode === "blank" ? 2 : null}
-          canPrev={mode !== "vault"}
-          canNext={mode !== "blank"}
-          onPrev={() => navigateCarousel("prev")}
-          onNext={() => navigateCarousel("next")}
-        />
       )}
     </div>
   );
