@@ -1447,6 +1447,8 @@ body { min-width:320px; }
   background: var(--ft-layer);
 }
 :root[data-folder-theme] .folder-tile.folder-tile-is-grid {
+  height: 180px;
+  align-self: start;
   background: var(--ft-surface);
   border-color: var(--ft-border);
 }
@@ -1485,7 +1487,7 @@ body { min-width:320px; }
 /* 2. Manila Tab — raised physical filing folder ear */
 :root[data-folder-theme="tabbed"] .folder-tile.folder-tile-is-grid {
   margin-top: 11px;
-  height: calc(100% - 11px);
+  height: calc(180px - 11px);
   border-radius: 0 15px 15px 15px;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.22),
@@ -1626,7 +1628,7 @@ body { min-width:320px; }
 :root[data-folder-theme="stacked"] .folder-tile.folder-tile-is-grid {
   border-radius: 0.85rem;
   margin-top: 6px;
-  height: calc(100% - 6px);
+  height: calc(180px - 6px);
   box-shadow: 0 12px 24px -14px rgba(0, 0, 0, 0.78);
 }
 :root[data-folder-theme="stacked"] .folder-tile.folder-tile-is-grid .folder-tile-btn {
