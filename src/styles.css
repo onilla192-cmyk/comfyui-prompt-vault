@@ -68,8 +68,11 @@
   text-align: left;
 }
 .thumb {
-  display: block;
+  position: relative;
+  display: grid;
   width: 100%;
+  aspect-ratio: 1;
+  place-items: center;
   overflow: hidden;
   border-radius: 0.55rem;
   background: #241f1a;
@@ -77,18 +80,16 @@
   font-size: 0.65rem;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-}
-.thumb:not(:has(img, video)) {
-  display: grid;
-  aspect-ratio: 1;
-  place-items: center;
+  contain: layout paint;
 }
 .thumb img,
 .thumb video {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
-  height: auto;
-  max-width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .board.is-grid .thumb {
   flex: none;

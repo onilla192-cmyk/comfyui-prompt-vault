@@ -432,7 +432,7 @@ export function LibraryFoldersView({
               >
                 {grid && folder.thumbnailKey ? (
                   <>
-                    <span className="relative block min-h-[120px] w-full flex-1 overflow-hidden bg-[#151517]">
+                    <span className="relative block aspect-[4/3] w-full overflow-hidden bg-[#151517] [contain:layout_paint]">
                       <FolderThumbnail thumbnailKey={folder.thumbnailKey} />
                     </span>
                     <span className="w-full shrink-0 px-3.5 py-2.5">
@@ -959,11 +959,11 @@ function FolderThumbnail({ thumbnailKey }: { thumbnailKey: string }) {
   const url = useCulledBlobUrl(thumbnailKey, inView);
 
   return (
-    <span ref={ref} className="block h-full w-full">
+    <span ref={ref} className="relative block h-full w-full">
       {url ? (
-        <img src={url} alt="" decoding="async" className="h-full w-full object-cover" />
+        <img src={url} alt="" decoding="async" className="absolute inset-0 h-full w-full object-cover" />
       ) : (
-        <span className="grid h-full w-full place-items-center bg-[#0a84ff]/12 text-[#409cff]">
+        <span className="absolute inset-0 grid place-items-center bg-[#0a84ff]/12 text-[#409cff]">
           <FolderIcon className="size-5" />
         </span>
       )}

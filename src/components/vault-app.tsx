@@ -483,11 +483,11 @@ function Thumb({ item }: { item: VaultItem }) {
   const url = useCulledBlobUrl(key, inView);
   return (
     <>
-      <span ref={thumbRef} className="thumb card-depth-media relative">
+      <span ref={thumbRef} className="thumb card-depth-media">
         {url ? (
           <img src={url} alt="" decoding="async" />
         ) : (
-          <span className="preset-image-placeholder">
+          <span className="preset-image-placeholder absolute inset-0">
             {isVideo ? <Film aria-hidden="true" /> : <ImageIcon aria-hidden="true" />}
           </span>
         )}

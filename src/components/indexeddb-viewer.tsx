@@ -286,13 +286,13 @@ function BlobPreview({ blob }: { blob: Blob }) {
     );
   }
   return (
-    <div ref={ref} className="min-h-24">
+    <div ref={ref} className="relative h-48 w-full overflow-hidden rounded-lg bg-[#111113] [contain:layout_paint]">
       {url ? (
         <img
           src={url}
           alt="Stored media preview"
           decoding="async"
-          className="max-h-64 w-auto rounded-lg bg-[#111113] object-contain"
+          className="absolute inset-0 h-full w-full object-contain"
         />
       ) : null}
     </div>
