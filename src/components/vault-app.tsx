@@ -1315,6 +1315,7 @@ function CardDetail({ id }: { id: string }) {
   const [videoExpanded, setVideoExpanded] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
   const mediaFrameRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const fullscreenTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -1550,6 +1551,27 @@ function CardDetail({ id }: { id: string }) {
     }
   }
 
+  function handleOpenFrameEditor() {
+    if (isVideo && activeImage?.cacheKey) {
+      void openExistingVideoStudio();
+      return;
+    }
+    videoInputRef.current?.click();
+  }
+
+  function handleVideoEditorFile(file: File | null) {
+    if (!file) return;
+    if (!isVideoMime(file.type)) {
+      toast("Choose an MP4 video to open the frame editor.", true);
+      return;
+    }
+    if (file.size > 16 * 1024 * 1024) {
+      toast("Choose a file smaller than 16 MB.", true);
+      return;
+    }
+    setFrameStudio({ source: file, filename: file.name, mode: "upload" });
+  }
+
   function handleDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
     setDragging(false);
@@ -1748,32 +1770,42 @@ function CardDetail({ id }: { id: string }) {
                 )}
               </div>
 
-              {activeImage ? (
-                <div className="flex items-center justify-between gap-3 border-t border-white/[0.08] bg-[#19191c] px-3 py-2">
-                  <span className="min-w-0 truncate text-xs text-[#8e8e93]" title={activeImage.filename}>
-                    {activeImage.filename}
-                  </span>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {isVideo ? (
-                      <button
-                        type="button"
-                        disabled={uploading}
-                        onClick={() => void openExistingVideoStudio()}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#0a84ff]/35 bg-[#0a84ff]/15 px-2.5 text-xs font-medium text-[#70b8ff] transition-colors hover:bg-[#0a84ff]/24 disabled:opacity-50"
-                      >
-                        <Film className="size-3.5" />
-                        <span>Frames</span>
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      disabled={uploading}
-                      onClick={() => fileInputRef.current?.click()}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#242426] px-2.5 text-xs font-medium text-[#e5e5ea] transition-colors hover:bg-[#2f2f33] disabled:opacity-50"
-                    >
-                      <Upload className="size-3.5 text-[#98989f]" />
-                      <span>{uploading ? "Uploading…" : "Replace"}</span>
-                    </button>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] bg-[#19191c] px-3 py-2">
+                <span
+                  className="min-w-0 truncate text-xs text-[#8e8e93]"
+                  title={activeImage?.filename || "No media attached"}
+                >
+                  {activeImage ? activeImage.filename : "No media attached"}
+                </span>
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={handleOpenFrameEditor}
+                    title={
+                      isVideo
+                        ? "Open Video Frame Editor to update this card's thumbnail"
+                        : "Choose an MP4 video to open the Video Frame Editor"
+                    }
+                    className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                      isVideo
+                        ? "border-[#0a84ff]/45 bg-[#0a84ff]/18 text-[#8ac4ff] hover:bg-[#0a84ff]/28"
+                        : "border-white/[0.12] bg-[#242426] text-[#e5e5ea] hover:bg-[#2f2f33]"
+                    }`}
+                  >
+                    <Film className={`size-3.5 shrink-0 ${isVideo ? "text-[#409cff]" : "text-[#98989f]"}`} />
+                    <span>Frame Editor</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.11] bg-[#242426] px-2.5 text-xs font-medium text-[#e5e5ea] transition-colors hover:bg-[#2f2f33] disabled:opacity-50"
+                  >
+                    <Upload className="size-3.5 shrink-0 text-[#98989f]" />
+                    <span>{uploading ? "Uploading…" : activeImage ? "Replace" : "Upload"}</span>
+                  </button>
+                  {activeImage ? (
                     <button
                       type="button"
                       onClick={() => {
@@ -1781,14 +1813,14 @@ function CardDetail({ id }: { id: string }) {
                           toast(reason instanceof Error ? reason.message : "Could not clear media.", true),
                         );
                       }}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#ff453a]/30 bg-[#ff453a]/10 px-2.5 text-xs font-medium text-[#ff6961] transition-colors hover:bg-[#ff453a]/20"
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#ff453a]/30 bg-[#ff453a]/10 px-2.5 text-xs font-medium text-[#ff6961] transition-colors hover:bg-[#ff453a]/20"
                     >
-                      <Trash2 className="size-3.5" />
+                      <Trash2 className="size-3.5 shrink-0" />
                       <span>{isVideo ? "Clear video" : "Clear image"}</span>
                     </button>
-                  </div>
+                  ) : null}
                 </div>
-              ) : null}
+              </div>
 
               <input
                 ref={fileInputRef}
@@ -1799,6 +1831,17 @@ function CardDetail({ id }: { id: string }) {
                   const next = event.target.files?.[0] ?? null;
                   event.target.value = "";
                   handleImageUpload(next);
+                }}
+              />
+              <input
+                ref={videoInputRef}
+                hidden
+                type="file"
+                accept="video/mp4"
+                onChange={(event) => {
+                  const next = event.target.files?.[0] ?? null;
+                  event.target.value = "";
+                  handleVideoEditorFile(next);
                 }}
               />
               {frameStudio ? (
