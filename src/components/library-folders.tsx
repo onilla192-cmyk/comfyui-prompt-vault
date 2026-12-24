@@ -325,18 +325,6 @@ export function LibraryFoldersView({
     }
   }
 
-  function removeCardFromActiveFolder(cardId: string) {
-    if (!activeFolder) return;
-    commitFolders(
-      folders.map((folder) =>
-        folder.id === activeFolder.id
-          ? { ...folder, cardIds: folder.cardIds.filter((id) => id !== cardId) }
-          : folder,
-      ),
-    );
-    toast("Removed from folder");
-  }
-
   const depthHandlers = cardDepthHandlers({ maxTilt: grid ? 6 : 2.2, parallax: grid ? 5 : 2 });
   const newFolderDepth = cardDepthHandlers({ maxTilt: grid ? 5 : 2, parallax: 0 });
 
@@ -557,35 +545,16 @@ export function LibraryFoldersView({
         {folderCards.map((item) => {
           const isSelected = selected.includes(item.id);
           return (
-            <div key={item.id} className="group relative">
-              <button
-                type="button"
-                onClick={() => (selectMode ? toggleSelected(item.id) : setScreen({ name: "card", id: item.id }))}
-                {...depthHandlers}
-                className={`row card-depth relative w-full${item.fromPreset ? " is-from-preset" : ""}${isSelected ? " bg-surface ring-2 ring-inset ring-[#0a84ff]/80" : ""}${!grid ? " is-select-list" : ""}`}
-              >
-                {renderThumb(item)}
-                {selectMode ? <SelectCheckbox checked={isSelected} grid={grid} /> : null}
-              </button>
-              {!selectMode ? (
-                <button
-                  type="button"
-                  aria-label={`Remove ${item.name || "card"} from folder`}
-                  title="Remove from folder"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    removeCardFromActiveFolder(item.id);
-                  }}
-                  className={`absolute grid size-7 place-items-center rounded-lg border border-white/[0.12] bg-black/70 text-[#d1d1d6] backdrop-blur-xs transition-opacity hover:bg-[#ff453a] hover:text-white ${
-                    grid
-                      ? "top-2 right-2 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
-                      : "top-1/2 right-2 -translate-y-1/2 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
-                  }`}
-                >
-                  <X className="size-3.5" />
-                </button>
-              ) : null}
-            </div>
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => (selectMode ? toggleSelected(item.id) : setScreen({ name: "card", id: item.id }))}
+              {...depthHandlers}
+              className={`row card-depth relative w-full${isSelected ? " bg-surface ring-2 ring-inset ring-[#0a84ff]/80" : ""}${selectMode && !grid ? " is-select-list" : ""}`}
+            >
+              {renderThumb(item)}
+              {selectMode ? <SelectCheckbox checked={isSelected} grid={grid} /> : null}
+            </button>
           );
         })}
       </div>
