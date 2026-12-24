@@ -12,6 +12,7 @@ import {
   ChevronDown,
   Copy,
   Download,
+  Film,
   Folder as FolderIcon,
   FolderInput,
   ImagePlus,
@@ -26,7 +27,8 @@ import {
   Type,
   X,
 } from "lucide-react";
-import { downloadJson } from "@/lib/vault/db";
+import { VideoFrameStudio } from "@/components/video-frame-studio";
+import { blobToDataUrl, decodeDataUrl, downloadJson, fileToThumbnail, isVideoMime } from "@/lib/vault/db";
 import { useFullscreenMediaCover, useMediaInView, usePageVisible, useVideoRelease } from "@/lib/vault/media-culling";
 import { useVault } from "@/lib/vault/store";
 import type { Folder, PresetTag } from "@/lib/vault/types";
@@ -126,6 +128,11 @@ export function PresetDetailView({ id }: { id: string }) {
   const [addingTag, setAddingTag] = useState(false);
   const [newTagName, setNewTagName] = useState("");
   const [newTagInfo, setNewTagInfo] = useState("");
+  const [frameStudio, setFrameStudio] = useState<{
+    mode: "upload" | "existing";
+    source: File | Blob;
+    filename?: string;
+  } | null>(null);
 
   const saveTimerRef = useRef<number | null>(null);
   const copiedTimerRef = useRef<number | null>(null);
@@ -137,7 +144,7 @@ export function PresetDetailView({ id }: { id: string }) {
 
   const media = preset?.thumbnail;
   const poster = media?.posterDataUrl || (media?.type.startsWith("image/") ? media.dataUrl : "");
-  const isVideo = media?.type === "video/mp4";
+  const isVideo = isVideoMime(media?.type);
   const pageVisible = usePageVisible();
   useFullscreenMediaCover(lightboxOpen);
   const mediaInView = useMediaInView(mediaFrameRef, {
@@ -267,13 +274,26 @@ export function PresetDetailView({ id }: { id: string }) {
   }
 
   async function handleMediaUpload(file: File) {
+    if (isVideoMime(file.type)) {
+      setFrameStudio({ mode: "upload", source: file, filename: file.name });
+      return;
+    }
     try {
-      const { fileToThumbnail } = await import("@/lib/vault/db");
       const thumbnail = await fileToThumbnail(file);
       await updatePreset(activePreset.id, { thumbnail });
       toast("Media updated.");
     } catch (reason: unknown) {
       toast(reason instanceof Error ? reason.message : "Could not read media.", true);
+    }
+  }
+
+  function openExistingVideoStudio() {
+    if (!media || !isVideoMime(media.type)) return;
+    try {
+      const blob = decodeDataUrl(media.dataUrl);
+      setFrameStudio({ mode: "existing", source: blob, filename: activePreset.title || "video.mp4" });
+    } catch (reason: unknown) {
+      toast(reason instanceof Error ? reason.message : "Could not open video frames.", true);
     }
   }
 
@@ -603,7 +623,17 @@ export function PresetDetailView({ id }: { id: string }) {
                   )}
                 </p>
                 <div className="flex shrink-0 items-center gap-1.5">
-                  <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.11] bg-[#2a2a2e] px-3 text-xs font-medium text-[#f5f5f7] transition-colors hover:bg-[#343438]">
+                  {isVideo ? (
+                    <button
+                      type="button"
+                      onClick={openExistingVideoStudio}
+                      className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.11] bg-[#2a2a2e] px-3 text-xs font-medium text-[#f5f5f7] transition-colors hover:bg-[#343438]"
+                    >
+                      <Film className="size-3.5 text-[#409cff]" />
+                      <span>Frames</span>
+                    </button>
+                  ) : null}
+                  <label className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.11] bg-[#2a2a2e] px-3 text-xs font-medium text-[#f5f5f7] transition-colors hover:bg-[#343438]">
                     <ImagePlus className="size-3.5 text-[#0a84ff]" />
                     <span>{media ? "Replace" : "Add media"}</span>
                     <input
@@ -621,7 +651,7 @@ export function PresetDetailView({ id }: { id: string }) {
                     <button
                       type="button"
                       onClick={() => void updatePreset(activePreset.id, { thumbnail: undefined })}
-                      className="inline-flex h-9 items-center gap-1 rounded-lg border border-[#ff453a]/30 bg-[#ff453a]/10 px-2.5 text-xs font-medium text-[#ff6961] transition-colors hover:bg-[#ff453a]/18"
+                      className="inline-flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[#ff453a]/30 bg-[#ff453a]/10 px-2.5 text-xs font-medium text-[#ff6961] transition-colors hover:bg-[#ff453a]/18"
                     >
                       <Trash2 className="size-3.5" />
                       <span>Remove</span>
@@ -902,6 +932,46 @@ export function PresetDetailView({ id }: { id: string }) {
             </button>
           </div>
         </DetailModal>
+      ) : null}
+
+      {frameStudio ? (
+        <VideoFrameStudio
+          source={frameStudio.source}
+          filename={frameStudio.filename}
+          mode={frameStudio.mode}
+          onCancel={() => setFrameStudio(null)}
+          onKeepVideo={async (posterBlob) => {
+            try {
+              if (frameStudio.mode === "upload" && frameStudio.source instanceof File) {
+                const thumbnail = await fileToThumbnail(frameStudio.source);
+                if (posterBlob) {
+                  thumbnail.posterDataUrl = await blobToDataUrl(posterBlob);
+                }
+                await updatePreset(activePreset.id, { thumbnail });
+                toast(posterBlob ? "MP4 uploaded with custom thumbnail." : "MP4 uploaded.");
+              } else if (frameStudio.mode === "existing" && media && posterBlob) {
+                const posterDataUrl = await blobToDataUrl(posterBlob);
+                await updatePreset(activePreset.id, { thumbnail: { ...media, posterDataUrl } });
+                toast("Thumbnail updated.");
+              }
+            } catch (reason: unknown) {
+              toast(reason instanceof Error ? reason.message : "Could not save video.", true);
+            } finally {
+              setFrameStudio(null);
+            }
+          }}
+          onUseFrame={async (frameFile) => {
+            try {
+              const thumbnail = await fileToThumbnail(frameFile);
+              await updatePreset(activePreset.id, { thumbnail });
+              toast("Frame saved as image thumbnail.");
+            } catch (reason: unknown) {
+              toast(reason instanceof Error ? reason.message : "Could not save frame.", true);
+            } finally {
+              setFrameStudio(null);
+            }
+          }}
+        />
       ) : null}
     </div>
   );

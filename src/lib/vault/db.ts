@@ -485,7 +485,7 @@ export async function fileToThumbnail(file: File): Promise<Thumbnail> {
   }
 }
 
-function blobToDataUrl(blob: Blob) {
+export function blobToDataUrl(blob: Blob) {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => (typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Could not read the file.")));

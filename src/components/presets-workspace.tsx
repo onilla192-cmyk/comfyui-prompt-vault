@@ -40,6 +40,8 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { VideoFrameStudio } from "@/components/video-frame-studio";
+import { blobToDataUrl, decodeDataUrl, fileToThumbnail, isVideoMime } from "@/lib/vault/db";
 import { CulledImage } from "@/lib/vault/media-culling";
 import { useVault } from "@/lib/vault/store";
 import { cardDepthHandlers } from "@/lib/vault/use-card-depth";
@@ -2637,17 +2639,35 @@ function PresetEditorModal({
   const [newTagInfo, setNewTagInfo] = useState("");
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [frameStudio, setFrameStudio] = useState<{
+    mode: "upload" | "existing";
+    source: File | Blob;
+    filename?: string;
+  } | null>(null);
 
   const flattenedFolders = useMemo(() => buildFlattenedFolders(folders), [folders]);
   const wordCount = useMemo(() => (prompt.trim() ? prompt.trim().split(/\s+/).length : 0), [prompt]);
 
   async function processMediaFile(file: File) {
+    if (isVideoMime(file.type)) {
+      setFrameStudio({ mode: "upload", source: file, filename: file.name });
+      return;
+    }
     try {
-      const { fileToThumbnail } = await import("@/lib/vault/db");
       const next = await fileToThumbnail(file);
       setThumb(next);
     } catch (reason: unknown) {
       toast(reason instanceof Error ? reason.message : "Could not read that media file.", true);
+    }
+  }
+
+  function openExistingThumbStudio() {
+    if (!thumb || !isVideoMime(thumb.type)) return;
+    try {
+      const blob = decodeDataUrl(thumb.dataUrl);
+      setFrameStudio({ mode: "existing", source: blob, filename: title.trim() || "video.mp4" });
+    } catch (reason: unknown) {
+      toast(reason instanceof Error ? reason.message : "Could not open video frames.", true);
     }
   }
 
@@ -2690,7 +2710,12 @@ function PresetEditorModal({
   }
 
   return (
-    <StudioModal title={preset ? "Edit preset" : "New preset"} maxWidth="max-w-2xl" onClose={onClose}>
+    <StudioModal
+      title={preset ? "Edit preset" : "New preset"}
+      maxWidth="max-w-2xl"
+      disableEscape={Boolean(frameStudio)}
+      onClose={onClose}
+    >
       <div className="grid gap-5 md:grid-cols-[minmax(0,1.25fr)_minmax(0,0.85fr)]">
         {/* Left Column: Title, Folder, Prompt, Tags */}
         <div className="space-y-4">
@@ -2872,18 +2897,29 @@ function PresetEditorModal({
           </label>
 
           {thumb ? (
-            <div className="mt-2.5 flex items-center justify-between gap-2 text-xs text-[#8e8e93]">
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#8e8e93]">
               <span className="truncate tabular-nums">
                 {thumb.width && thumb.height ? `${thumb.width}×${thumb.height}` : thumb.type.split("/")[1]?.toUpperCase()}
                 {thumb.size ? ` · ${formatBytes(thumb.size)}` : ""}
               </span>
-              <button
-                type="button"
-                onClick={() => setThumb(null)}
-                className="shrink-0 font-medium text-[#ff6961] hover:underline"
-              >
-                Remove media
-              </button>
+              <div className="flex shrink-0 items-center gap-3">
+                {isVideoMime(thumb.type) ? (
+                  <button
+                    type="button"
+                    onClick={openExistingThumbStudio}
+                    className="shrink-0 whitespace-nowrap font-medium text-[#409cff] hover:underline"
+                  >
+                    Pick frame
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => setThumb(null)}
+                  className="shrink-0 whitespace-nowrap font-medium text-[#ff6961] hover:underline"
+                >
+                  Remove media
+                </button>
+              </div>
             </div>
           ) : null}
         </div>
@@ -2907,6 +2943,44 @@ function PresetEditorModal({
           {busy ? "Saving…" : preset ? "Save changes" : "Create preset"}
         </button>
       </div>
+
+      {frameStudio ? (
+        <VideoFrameStudio
+          source={frameStudio.source}
+          filename={frameStudio.filename}
+          mode={frameStudio.mode}
+          onCancel={() => setFrameStudio(null)}
+          onKeepVideo={async (posterBlob) => {
+            try {
+              if (frameStudio.mode === "upload" && frameStudio.source instanceof File) {
+                const next = await fileToThumbnail(frameStudio.source);
+                if (posterBlob) {
+                  next.posterDataUrl = await blobToDataUrl(posterBlob);
+                }
+                setThumb(next);
+              } else if (frameStudio.mode === "existing" && thumb && posterBlob) {
+                const posterDataUrl = await blobToDataUrl(posterBlob);
+                setThumb({ ...thumb, posterDataUrl });
+              }
+            } catch (reason: unknown) {
+              toast(reason instanceof Error ? reason.message : "Could not process video.", true);
+            } finally {
+              setFrameStudio(null);
+            }
+          }}
+          onUseFrame={async (frameFile) => {
+            try {
+              const next = await fileToThumbnail(frameFile);
+              setThumb(next);
+              toast("Frame selected as image thumbnail.");
+            } catch (reason: unknown) {
+              toast(reason instanceof Error ? reason.message : "Could not extract frame.", true);
+            } finally {
+              setFrameStudio(null);
+            }
+          }}
+        />
+      ) : null}
     </StudioModal>
   );
 }
@@ -3093,21 +3167,24 @@ function MovePresetsModal({
 function StudioModal({
   title,
   maxWidth = "max-w-lg",
+  disableEscape = false,
   onClose,
   children,
 }: {
   title: string;
   maxWidth?: string;
+  disableEscape?: boolean;
   onClose: () => void;
   children: ReactNode;
 }) {
   useEffect(() => {
+    if (disableEscape) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  }, [onClose, disableEscape]);
 
   return (
     <div

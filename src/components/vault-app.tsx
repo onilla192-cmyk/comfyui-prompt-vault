@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { isImageOrMp4, isVideoMime, videoPosterBlob } from "@/lib/vault/db";
+import { getBlob, isImageOrMp4, isVideoMime, videoPosterBlob } from "@/lib/vault/db";
 import {
   useCulledBlobUrl,
   useFullscreenMediaCover,
@@ -28,6 +28,7 @@ import { LibrarySelectPill, SelectCheckbox } from "./library-command-pill";
 import { LibraryFoldersView, getActiveLibraryFolderId } from "./library-folders";
 import { PresetDetailView } from "./preset-detail-view";
 import { PresetsWorkspace } from "./presets-workspace";
+import { VideoFrameStudio } from "./video-frame-studio";
 
 export function VaultApp() {
   const { theme: cardTheme, colors: cardThemeColors } = useCardThemeState();
@@ -896,10 +897,13 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
 
 function CreateCard({ onClose, onCreated }: { onClose: () => void; onCreated?: (cardId: string) => void }) {
   const addCard = useVault((s) => s.addCard);
+  const updateCardPoster = useVault((s) => s.updateCardPoster);
   const toast = useVault((s) => s.toast);
   const inputRef = useRef<HTMLInputElement>(null);
   const [prompt, setPrompt] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [pendingVideo, setPendingVideo] = useState<File | null>(null);
+  const [customPoster, setCustomPoster] = useState<Blob | null>(null);
   const [preview, setPreview] = useState("");
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -917,15 +921,20 @@ function CreateCard({ onClose, onCreated }: { onClose: () => void; onCreated?: (
     let alive = true;
     let objectUrl = "";
     if (isVideoMime(file.type)) {
-      void videoPosterBlob(file)
-        .then((poster) => {
-          if (!alive) return;
-          objectUrl = URL.createObjectURL(poster.blob);
-          setPreview(objectUrl);
-        })
-        .catch(() => {
-          if (alive) setPreview("");
-        });
+      if (customPoster) {
+        objectUrl = URL.createObjectURL(customPoster);
+        setPreview(objectUrl);
+      } else {
+        void videoPosterBlob(file)
+          .then((poster) => {
+            if (!alive) return;
+            objectUrl = URL.createObjectURL(poster.blob);
+            setPreview(objectUrl);
+          })
+          .catch(() => {
+            if (alive) setPreview("");
+          });
+      }
     } else {
       objectUrl = URL.createObjectURL(file);
       setPreview(objectUrl);
@@ -934,15 +943,16 @@ function CreateCard({ onClose, onCreated }: { onClose: () => void; onCreated?: (
       alive = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [file]);
+  }, [file, customPoster]);
 
   useEffect(() => {
+    if (pendingVideo) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, pendingVideo]);
 
   function selectFile(next: File | null) {
     if (next && !isImageOrMp4(next)) {
@@ -953,6 +963,11 @@ function CreateCard({ onClose, onCreated }: { onClose: () => void; onCreated?: (
       toast("Choose a file smaller than 16 MB.", true);
       return;
     }
+    if (next && isVideoMime(next.type)) {
+      setPendingVideo(next);
+      return;
+    }
+    setCustomPoster(null);
     setFile(next);
   }
 
@@ -967,7 +982,10 @@ function CreateCard({ onClose, onCreated }: { onClose: () => void; onCreated?: (
     if (!canCreate) return;
     setBusy(true);
     void addCard(prompt, file)
-      .then((createdId) => {
+      .then(async (createdId) => {
+        if (file && isVideoMime(file.type) && customPoster) {
+          await updateCardPoster(createdId, customPoster).catch(() => {});
+        }
         onCreated?.(createdId);
         onClose();
       })
@@ -1015,6 +1033,20 @@ function CreateCard({ onClose, onCreated }: { onClose: () => void; onCreated?: (
               </span>
               {file ? (
                 <div className="flex items-center gap-2 text-xs">
+                  {previewIsVideo ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setPendingVideo(file)}
+                        className="font-medium text-[#409cff] transition-colors hover:text-[#66b2ff]"
+                      >
+                        Pick frame
+                      </button>
+                      <span aria-hidden="true" className="text-white/15">
+                        ·
+                      </span>
+                    </>
+                  ) : null}
                   <button
                     type="button"
                     onClick={() => inputRef.current?.click()}
@@ -1160,6 +1192,25 @@ function CreateCard({ onClose, onCreated }: { onClose: () => void; onCreated?: (
           </button>
         </footer>
       </section>
+      {pendingVideo ? (
+        <VideoFrameStudio
+          source={pendingVideo}
+          filename={pendingVideo.name}
+          mode="upload"
+          onCancel={() => setPendingVideo(null)}
+          onKeepVideo={(posterBlob) => {
+            setFile(pendingVideo);
+            setCustomPoster(posterBlob ?? null);
+            setPendingVideo(null);
+          }}
+          onUseFrame={(frameFile) => {
+            setCustomPoster(null);
+            setFile(frameFile);
+            setPendingVideo(null);
+            toast("Frame selected as image thumbnail.");
+          }}
+        />
+      ) : null}
     </div>,
     document.body,
   );
@@ -1205,6 +1256,7 @@ function CardDetail({ id }: { id: string }) {
   const updateCardHookedPrompts = useVault((s) => s.updateCardHookedPrompts);
   const toggleCardFavorite = useVault((s) => s.toggleCardFavorite);
   const setCardImage = useVault((s) => s.setCardImage);
+  const updateCardPoster = useVault((s) => s.updateCardPoster);
   const clearCardImage = useVault((s) => s.clearCardImage);
   const deleteCards = useVault((s) => s.deleteCards);
   const convertCard = useVault((s) => s.convertCard);
@@ -1223,6 +1275,11 @@ function CardDetail({ id }: { id: string }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [frameStudio, setFrameStudio] = useState<{
+    source: File | Blob;
+    filename?: string;
+    mode: "upload" | "existing";
+  } | null>(null);
   const [copied, setCopied] = useState(false);
   const [copiedAll, setCopiedAll] = useState(false);
   const [hookedCopied, setHookedCopied] = useState(false);
@@ -1391,10 +1448,28 @@ function CardDetail({ id }: { id: string }) {
       toast("Choose a file smaller than 16 MB.", true);
       return;
     }
+    if (isVideoMime(file.type)) {
+      setFrameStudio({ source: file, filename: file.name, mode: "upload" });
+      return;
+    }
     setUploading(true);
     void setCardImage(id, file)
       .catch((reason: unknown) => toast(reason instanceof Error ? reason.message : "Could not upload media.", true))
       .finally(() => setUploading(false));
+  }
+
+  async function openExistingVideoStudio() {
+    if (!activeImage?.cacheKey || !isVideo) return;
+    try {
+      const blob = await getBlob(activeImage.cacheKey);
+      if (!blob) {
+        toast("Could not load video file.", true);
+        return;
+      }
+      setFrameStudio({ source: blob, filename: activeImage.filename, mode: "existing" });
+    } catch {
+      toast("Could not load video file.", true);
+    }
   }
 
   function handleDrop(event: DragEvent<HTMLDivElement>) {
@@ -1601,6 +1676,17 @@ function CardDetail({ id }: { id: string }) {
                     {activeImage.filename}
                   </span>
                   <div className="flex shrink-0 items-center gap-1.5">
+                    {isVideo ? (
+                      <button
+                        type="button"
+                        disabled={uploading}
+                        onClick={() => void openExistingVideoStudio()}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#0a84ff]/35 bg-[#0a84ff]/15 px-2.5 text-xs font-medium text-[#70b8ff] transition-colors hover:bg-[#0a84ff]/24 disabled:opacity-50"
+                      >
+                        <Film className="size-3.5" />
+                        <span>Frames</span>
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       disabled={uploading}
@@ -1637,6 +1723,45 @@ function CardDetail({ id }: { id: string }) {
                   handleImageUpload(next);
                 }}
               />
+              {frameStudio ? (
+                <VideoFrameStudio
+                  source={frameStudio.source}
+                  filename={frameStudio.filename}
+                  mode={frameStudio.mode}
+                  onCancel={() => setFrameStudio(null)}
+                  onKeepVideo={async (posterBlob) => {
+                    if (frameStudio.mode === "upload" && frameStudio.source instanceof File) {
+                      setUploading(true);
+                      try {
+                        await setCardImage(id, frameStudio.source, { posterBlob });
+                        setFrameStudio(null);
+                      } finally {
+                        setUploading(false);
+                      }
+                    } else if (frameStudio.mode === "existing" && posterBlob) {
+                      setUploading(true);
+                      try {
+                        await updateCardPoster(id, posterBlob);
+                        setFrameStudio(null);
+                      } finally {
+                        setUploading(false);
+                      }
+                    } else {
+                      setFrameStudio(null);
+                    }
+                  }}
+                  onUseFrame={async (frameFile) => {
+                    setUploading(true);
+                    try {
+                      await setCardImage(id, frameFile);
+                      setFrameStudio(null);
+                      toast("Frame saved as card image.");
+                    } finally {
+                      setUploading(false);
+                    }
+                  }}
+                />
+              ) : null}
             </div>
           </section>
 

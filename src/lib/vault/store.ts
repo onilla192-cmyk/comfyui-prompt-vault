@@ -92,7 +92,8 @@ type State = {
   updateCardHookedPrompts: (id: string, hookedPrompts: string) => void;
   toggleCardFavorite: (id: string) => void;
   setCardsFavorite: (ids: string[], favorited: boolean) => void;
-  setCardImage: (id: string, file: File) => Promise<void>;
+  setCardImage: (id: string, file: File, options?: { posterBlob?: Blob }) => Promise<void>;
+  updateCardPoster: (id: string, posterBlob: Blob) => Promise<void>;
   clearCardImage: (id: string) => Promise<void>;
   deleteCards: (ids: string[]) => Promise<void>;
   clearLibrary: () => Promise<void>;
@@ -531,7 +532,7 @@ export const useVault = create<State>((set, get) => ({
           : `${updated} cards removed from Favorites.`,
     );
   },
-  setCardImage: async (id, file) => {
+  setCardImage: async (id, file, options) => {
     if (!isImageOrMp4(file)) throw new Error("Choose an image or an MP4 video.");
     if (file.size > 16 * 1024 * 1024) throw new Error("Choose a file smaller than 16 MB.");
     const target = get()
@@ -547,12 +548,17 @@ export const useVault = create<State>((set, get) => ({
     await putBlob(cacheKey, file);
     let posterKey: string | undefined;
     if (isVideo) {
-      try {
-        const poster = await videoPosterBlob(file);
+      if (options?.posterBlob) {
         posterKey = newId("poster");
-        await putBlob(posterKey, poster.blob);
-      } catch {
-        posterKey = undefined;
+        await putBlob(posterKey, options.posterBlob);
+      } else {
+        try {
+          const poster = await videoPosterBlob(file);
+          posterKey = newId("poster");
+          await putBlob(posterKey, poster.blob);
+        } catch {
+          posterKey = undefined;
+        }
       }
     }
     const nextMedia = {
@@ -583,6 +589,44 @@ export const useVault = create<State>((set, get) => ({
           ? "Image updated."
           : "Image added.",
     );
+  },
+  updateCardPoster: async (id, posterBlob) => {
+    const target = get()
+      .datasets.flatMap((page) => page.items)
+      .find((item) => item.id === id);
+    const active = target?.images[0];
+    if (!target || !active) return;
+    const oldPosterKey = active.posterKey;
+    const nextPosterKey = newId("poster");
+    await putBlob(nextPosterKey, posterBlob);
+    const datasets = get().datasets.map((page) => ({
+      ...page,
+      items: page.items.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              images: [{ ...active, posterKey: nextPosterKey }],
+            }
+          : item,
+      ),
+    }));
+    writeDatasets(datasets);
+    if (oldPosterKey) {
+      const stillUsed = new Set(
+        datasets
+          .flatMap((page) => page.items)
+          .flatMap((item) =>
+            item.images.flatMap((image) =>
+              image.posterKey ? [image.cacheKey, image.posterKey] : [image.cacheKey],
+            ),
+          ),
+      );
+      if (!stillUsed.has(oldPosterKey)) {
+        await deleteBlobs([oldPosterKey]).catch(() => {});
+      }
+    }
+    set({ datasets });
+    get().toast("Video thumbnail updated.");
   },
   clearCardImage: async (id) => {
     const target = get()
