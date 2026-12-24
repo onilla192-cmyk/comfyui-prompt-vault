@@ -4,6 +4,8 @@ export type MediaRef = {
   filename: string;
   mimeType: string;
   posterKey?: string;
+  sourceVideoKey?: string;
+  sourceVideoName?: string;
 };
 
 export type VaultItem = {

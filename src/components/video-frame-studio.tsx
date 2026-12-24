@@ -262,6 +262,7 @@ export function VideoFrameStudio({
   >(null);
 
   const displayName = filename || (source instanceof File ? source.name : "video.mp4");
+  const isImageSource = source.type.startsWith("image/");
   const gridFull = gridPanels.length >= MAX_GRID_PANELS;
 
   useEffect(() => {
@@ -293,7 +294,7 @@ export function VideoFrameStudio({
 
   // Generate evenly spaced filmstrip thumbnails using an offscreen video element
   useEffect(() => {
-    if (!objectUrl || duration <= 0) return;
+    if (isImageSource || !objectUrl || duration <= 0) return;
     let cancelled = false;
     setFilmstripLoading(true);
 
@@ -351,7 +352,7 @@ export function VideoFrameStudio({
     return () => {
       cancelled = true;
     };
-  }, [objectUrl, duration]);
+  }, [isImageSource, objectUrl, duration]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -502,7 +503,43 @@ export function VideoFrameStudio({
     }
   }
 
+  async function handleSaveStillImage() {
+    if (!objectUrl || !ready || busyAction) return;
+    setBusyAction("frame");
+    setVideoError("");
+    try {
+      const img = await loadImage(objectUrl);
+      const width = img.naturalWidth || img.width;
+      const height = img.naturalHeight || img.height;
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Could not initialize image canvas.");
+      ctx.drawImage(img, 0, 0, width, height);
+      const mime = format === "png" ? "image/png" : "image/jpeg";
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob(
+          (value) => (value ? resolve(value) : reject(new Error("Could not save thumbnail."))),
+          mime,
+          format === "png" ? undefined : 0.92,
+        );
+      });
+      const file = new File([blob], buildFrameFilename(displayName, "thumbnail", format), {
+        type: mime,
+      });
+      await onUseFrame(file);
+    } catch (reason: unknown) {
+      setVideoError(reason instanceof Error ? reason.message : "Could not save thumbnail.");
+      setBusyAction(null);
+    }
+  }
+
   async function handleUseFrame() {
+    if (isImageSource) {
+      await handleSaveStillImage();
+      return;
+    }
     const video = videoRef.current;
     if (!video || !ready || busyAction) return;
     setBusyAction("frame");
@@ -603,7 +640,21 @@ export function VideoFrameStudio({
               gridMode ? "max-h-[min(42dvh,24rem)]" : "max-h-[min(56dvh,32rem)]"
             }`}
           >
-            {objectUrl ? (
+            {objectUrl && isImageSource ? (
+              <img
+                src={objectUrl}
+                alt={displayName}
+                onLoad={(event) => {
+                  const img = event.currentTarget;
+                  if (img.naturalWidth && img.naturalHeight) {
+                    setDimensions({ width: img.naturalWidth, height: img.naturalHeight });
+                  }
+                  setReady(true);
+                }}
+                onError={() => setVideoError("Could not read this image in the browser.")}
+                className="block max-h-[min(56dvh,32rem)] w-full object-contain"
+              />
+            ) : objectUrl ? (
               <video
                 ref={videoRef}
                 src={objectUrl}
@@ -638,11 +689,11 @@ export function VideoFrameStudio({
 
             {!ready && !videoError ? (
               <div className="absolute inset-0 grid place-items-center bg-[#0b0b0d]/85 text-sm text-[#98989f]">
-                Loading video…
+                {isImageSource ? "Loading thumbnail…" : "Loading video…"}
               </div>
             ) : null}
 
-            {ready && !playing ? (
+            {!isImageSource && ready && !playing ? (
               <span
                 aria-hidden="true"
                 className="pointer-events-none absolute right-3 bottom-3 inline-flex items-center gap-1.5 rounded-lg border border-white/[0.15] bg-black/70 px-2.5 py-1 text-[11.5px] font-medium tabular-nums text-white backdrop-blur-sm"
@@ -658,8 +709,43 @@ export function VideoFrameStudio({
             </p>
           ) : null}
 
-          {/* Controls & Filmstrip Timeline */}
+          {isImageSource ? (
+            <div className="mt-5 flex w-full max-w-4xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.1] bg-[#161619] px-4 py-3">
+              <p className="text-[12.5px] text-[#98989f]">
+                Showing this card&apos;s current thumbnail. No source MP4 is attached to scrub.
+              </p>
+              <div
+                role="tablist"
+                aria-label="Thumbnail image format"
+                className="inline-flex items-center rounded-xl border border-white/[0.1] bg-[#1b1b1f] p-0.5"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={format === "jpeg"}
+                  onClick={() => setFormat("jpeg")}
+                  className={`h-8 rounded-[9px] px-2.5 text-[11.5px] font-semibold whitespace-nowrap transition-colors ${
+                    format === "jpeg" ? "bg-[#303036] text-white" : "text-[#8e8e93] hover:text-white"
+                  }`}
+                >
+                  JPG
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={format === "png"}
+                  onClick={() => setFormat("png")}
+                  className={`h-8 rounded-[9px] px-2.5 text-[11.5px] font-semibold whitespace-nowrap transition-colors ${
+                    format === "png" ? "bg-[#303036] text-white" : "text-[#8e8e93] hover:text-white"
+                  }`}
+                >
+                  PNG
+                </button>
+              </div>
+            </div>
+          ) : (
           <div className="mt-4 w-full max-w-4xl space-y-3.5 sm:mt-5 sm:space-y-4">
+            {/* Controls & Filmstrip Timeline */}
             {/* Transport bar */}
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex items-center gap-1.5">
@@ -920,11 +1006,33 @@ export function VideoFrameStudio({
               </p>
             )}
           </div>
+          )}
         </main>
 
         {/* Bottom Decision Bar */}
         <footer className="flex shrink-0 flex-col-reverse gap-2.5 border-t border-white/[0.1] bg-[#161619]/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          {gridMode ? (
+          {isImageSource ? (
+            <>
+              <button
+                type="button"
+                disabled={Boolean(busyAction)}
+                onClick={onCancel}
+                className="inline-flex min-h-[44px] items-center justify-center rounded-xl px-4 text-[13.5px] font-medium whitespace-nowrap text-[#a1a1aa] transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-40"
+              >
+                Close
+              </button>
+
+              <button
+                type="button"
+                disabled={!ready || Boolean(busyAction)}
+                onClick={() => void handleUseFrame()}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#0a84ff] px-5 text-[13.5px] font-semibold whitespace-nowrap text-white transition-colors hover:bg-[#2994ff] disabled:opacity-40"
+              >
+                <ImageIcon className="size-4 shrink-0" />
+                <span>{busyAction === "frame" ? "Saving…" : "Save thumbnail"}</span>
+              </button>
+            </>
+          ) : gridMode ? (
             <>
               <button
                 type="button"

@@ -917,12 +917,14 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
 
 function CreateCard({ onClose, onCreated }: { onClose: () => void; onCreated?: (cardId: string) => void }) {
   const addCard = useVault((s) => s.addCard);
+  const setCardImage = useVault((s) => s.setCardImage);
   const updateCardPoster = useVault((s) => s.updateCardPoster);
   const toast = useVault((s) => s.toast);
   const inputRef = useRef<HTMLInputElement>(null);
   const [prompt, setPrompt] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [pendingVideo, setPendingVideo] = useState<File | null>(null);
+  const [sourceVideo, setSourceVideo] = useState<File | null>(null);
   const [customPoster, setCustomPoster] = useState<Blob | null>(null);
   const [preview, setPreview] = useState("");
   const [dragging, setDragging] = useState(false);
@@ -988,6 +990,7 @@ function CreateCard({ onClose, onCreated }: { onClose: () => void; onCreated?: (
       return;
     }
     setCustomPoster(null);
+    setSourceVideo(null);
     setFile(next);
   }
 
@@ -1005,6 +1008,11 @@ function CreateCard({ onClose, onCreated }: { onClose: () => void; onCreated?: (
       .then(async (createdId) => {
         if (file && isVideoMime(file.type) && customPoster) {
           await updateCardPoster(createdId, customPoster).catch(() => {});
+        } else if (file && !isVideoMime(file.type) && sourceVideo) {
+          await setCardImage(createdId, file, {
+            sourceVideoBlob: sourceVideo,
+            sourceVideoName: sourceVideo.name,
+          }).catch(() => {});
         }
         onCreated?.(createdId);
         onClose();
@@ -1219,12 +1227,14 @@ function CreateCard({ onClose, onCreated }: { onClose: () => void; onCreated?: (
           mode="upload"
           onCancel={() => setPendingVideo(null)}
           onKeepVideo={(posterBlob) => {
+            setSourceVideo(null);
             setFile(pendingVideo);
             setCustomPoster(posterBlob ?? null);
             setPendingVideo(null);
           }}
           onUseFrame={(frameFile) => {
             setCustomPoster(null);
+            setSourceVideo(pendingVideo);
             setFile(frameFile);
             setPendingVideo(null);
             toast("Frame selected as image thumbnail.");
@@ -1315,7 +1325,6 @@ function CardDetail({ id }: { id: string }) {
   const [videoExpanded, setVideoExpanded] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const videoInputRef = useRef<HTMLInputElement>(null);
   const mediaFrameRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const fullscreenTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -1328,6 +1337,7 @@ function CardDetail({ id }: { id: string }) {
 
   const activeImage = item?.images[0] ?? null;
   const isVideo = isVideoMime(activeImage?.mimeType);
+  const hasSourceVideo = isVideo || Boolean(activeImage?.sourceVideoKey);
   const hasHookedPrompts = hookedPrompts.trim().length > 0;
   const videoPromptCount = countFilledVideoPrompts(videoPrompts);
   const hasVideoPrompts = videoPromptCount > 0;
@@ -1537,39 +1547,41 @@ function CardDetail({ id }: { id: string }) {
       .finally(() => setUploading(false));
   }
 
-  async function openExistingVideoStudio() {
-    if (!activeImage?.cacheKey || !isVideo) return;
+  async function handleOpenFrameEditor() {
+    if (!activeImage?.cacheKey) return;
+    const videoKey = isVideo ? activeImage.cacheKey : activeImage.sourceVideoKey;
+    if (videoKey) {
+      try {
+        const blob = await getBlob(videoKey);
+        if (!blob) {
+          toast("Could not load video file.", true);
+          return;
+        }
+        setFrameStudio({
+          source: blob,
+          filename: isVideo ? activeImage.filename : activeImage.sourceVideoName || "video.mp4",
+          mode: "existing",
+        });
+      } catch {
+        toast("Could not load video file.", true);
+      }
+      return;
+    }
     try {
       const blob = await getBlob(activeImage.cacheKey);
       if (!blob) {
-        toast("Could not load video file.", true);
+        toast("Could not load current thumbnail.", true);
         return;
       }
-      setFrameStudio({ source: blob, filename: activeImage.filename, mode: "existing" });
+      const typedBlob = blob.type ? blob : new Blob([blob], { type: activeImage.mimeType || "image/png" });
+      setFrameStudio({
+        source: typedBlob,
+        filename: activeImage.filename,
+        mode: "existing",
+      });
     } catch {
-      toast("Could not load video file.", true);
+      toast("Could not load current thumbnail.", true);
     }
-  }
-
-  function handleOpenFrameEditor() {
-    if (isVideo && activeImage?.cacheKey) {
-      void openExistingVideoStudio();
-      return;
-    }
-    videoInputRef.current?.click();
-  }
-
-  function handleVideoEditorFile(file: File | null) {
-    if (!file) return;
-    if (!isVideoMime(file.type)) {
-      toast("Choose an MP4 video to open the frame editor.", true);
-      return;
-    }
-    if (file.size > 16 * 1024 * 1024) {
-      toast("Choose a file smaller than 16 MB.", true);
-      return;
-    }
-    setFrameStudio({ source: file, filename: file.name, mode: "upload" });
   }
 
   function handleDrop(event: DragEvent<HTMLDivElement>) {
@@ -1780,20 +1792,22 @@ function CardDetail({ id }: { id: string }) {
                 <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    disabled={uploading}
-                    onClick={handleOpenFrameEditor}
+                    disabled={!activeImage || uploading}
+                    onClick={() => void handleOpenFrameEditor()}
                     title={
-                      isVideo
-                        ? "Open Video Frame Editor to update this card's thumbnail"
-                        : "Choose an MP4 video to open the Video Frame Editor"
+                      !activeImage
+                        ? "Add media first to open Frame Editor"
+                        : hasSourceVideo
+                          ? "Open Video Frame Editor for this card's media"
+                          : "Open Frame Editor for this card's current thumbnail"
                     }
-                    className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors disabled:opacity-50 ${
-                      isVideo
+                    className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors disabled:opacity-40 ${
+                      hasSourceVideo
                         ? "border-[#0a84ff]/45 bg-[#0a84ff]/18 text-[#8ac4ff] hover:bg-[#0a84ff]/28"
                         : "border-white/[0.12] bg-[#242426] text-[#e5e5ea] hover:bg-[#2f2f33]"
                     }`}
                   >
-                    <Film className={`size-3.5 shrink-0 ${isVideo ? "text-[#409cff]" : "text-[#98989f]"}`} />
+                    <Film className={`size-3.5 shrink-0 ${hasSourceVideo ? "text-[#409cff]" : "text-[#98989f]"}`} />
                     <span>Frame Editor</span>
                   </button>
                   <button
@@ -1833,17 +1847,6 @@ function CardDetail({ id }: { id: string }) {
                   handleImageUpload(next);
                 }}
               />
-              <input
-                ref={videoInputRef}
-                hidden
-                type="file"
-                accept="video/mp4"
-                onChange={(event) => {
-                  const next = event.target.files?.[0] ?? null;
-                  event.target.value = "";
-                  handleVideoEditorFile(next);
-                }}
-              />
               {frameStudio ? (
                 <VideoFrameStudio
                   source={frameStudio.source}
@@ -1859,10 +1862,31 @@ function CardDetail({ id }: { id: string }) {
                       } finally {
                         setUploading(false);
                       }
-                    } else if (frameStudio.mode === "existing" && posterBlob) {
+                    } else if (frameStudio.mode === "existing" && isVideo && posterBlob) {
                       setUploading(true);
                       try {
                         await updateCardPoster(id, posterBlob);
+                        setFrameStudio(null);
+                      } finally {
+                        setUploading(false);
+                      }
+                    } else if (
+                      frameStudio.mode === "existing" &&
+                      !isVideo &&
+                      activeImage?.sourceVideoKey &&
+                      posterBlob
+                    ) {
+                      setUploading(true);
+                      try {
+                        const sourceBlob = await getBlob(activeImage.sourceVideoKey);
+                        if (sourceBlob) {
+                          const videoFile = new File(
+                            [sourceBlob],
+                            activeImage.sourceVideoName || "video.mp4",
+                            { type: sourceBlob.type || "video/mp4" },
+                          );
+                          await setCardImage(id, videoFile, { posterBlob });
+                        }
                         setFrameStudio(null);
                       } finally {
                         setUploading(false);
@@ -1874,9 +1898,22 @@ function CardDetail({ id }: { id: string }) {
                   onUseFrame={async (frameFile) => {
                     setUploading(true);
                     try {
-                      await setCardImage(id, frameFile);
+                      if (
+                        frameStudio.mode === "upload" &&
+                        frameStudio.source instanceof File &&
+                        isVideoMime(frameStudio.source.type)
+                      ) {
+                        await setCardImage(id, frameFile, {
+                          sourceVideoBlob: frameStudio.source,
+                          sourceVideoName: frameStudio.source.name,
+                        });
+                      } else if (frameStudio.mode === "existing" && hasSourceVideo) {
+                        await setCardImage(id, frameFile, { preserveSourceVideo: true });
+                      } else {
+                        await setCardImage(id, frameFile);
+                      }
                       setFrameStudio(null);
-                      toast("Frame saved as card image.");
+                      toast("Frame saved as card thumbnail.");
                     } finally {
                       setUploading(false);
                     }

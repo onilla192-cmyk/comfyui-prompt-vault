@@ -76,6 +76,12 @@ export function normalizeVaultExportPayload(value: unknown): VaultExportPayload 
                           filename: typeof img.filename === "string" && img.filename ? img.filename : "media",
                           mimeType: typeof img.mimeType === "string" && img.mimeType ? img.mimeType : "image/png",
                           ...(typeof img.posterKey === "string" && img.posterKey ? { posterKey: img.posterKey } : {}),
+                          ...(typeof img.sourceVideoKey === "string" && img.sourceVideoKey
+                            ? { sourceVideoKey: img.sourceVideoKey }
+                            : {}),
+                          ...(typeof img.sourceVideoName === "string" && img.sourceVideoName
+                            ? { sourceVideoName: img.sourceVideoName }
+                            : {}),
                         }))
                     : [];
                   return {

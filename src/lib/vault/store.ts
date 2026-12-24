@@ -93,7 +93,16 @@ type State = {
   updateCardVideoPrompts: (id: string, videoPrompts: string[]) => void;
   toggleCardFavorite: (id: string) => void;
   setCardsFavorite: (ids: string[], favorited: boolean) => void;
-  setCardImage: (id: string, file: File, options?: { posterBlob?: Blob }) => Promise<void>;
+  setCardImage: (
+    id: string,
+    file: File,
+    options?: {
+      posterBlob?: Blob;
+      sourceVideoBlob?: Blob;
+      sourceVideoName?: string;
+      preserveSourceVideo?: boolean;
+    },
+  ) => Promise<void>;
   updateCardPoster: (id: string, posterBlob: Blob) => Promise<void>;
   clearCardImage: (id: string) => Promise<void>;
   deleteCards: (ids: string[]) => Promise<void>;
@@ -551,18 +560,24 @@ export const useVault = create<State>((set, get) => ({
   setCardImage: async (id, file, options) => {
     if (!isImageOrMp4(file)) throw new Error("Choose an image or an MP4 video.");
     if (file.size > 16 * 1024 * 1024) throw new Error("Choose a file smaller than 16 MB.");
+    const mediaBlobKeys = (image: VaultItem["images"][number]) => [
+      image.cacheKey,
+      ...(image.posterKey ? [image.posterKey] : []),
+      ...(image.sourceVideoKey ? [image.sourceVideoKey] : []),
+    ];
     const target = get()
       .datasets.flatMap((page) => page.items)
       .find((item) => item.id === id);
     if (!target) throw new Error("Card not found.");
+    const prevImage = target.images[0];
     const hadMedia = target.images.length > 0;
     const isVideo = isVideoMime(file.type);
-    const removedKeys = target.images.flatMap((image) =>
-      image.posterKey ? [image.cacheKey, image.posterKey] : [image.cacheKey],
-    );
+    const removedKeys = target.images.flatMap(mediaBlobKeys);
     const cacheKey = newId("media");
     await putBlob(cacheKey, file);
     let posterKey: string | undefined;
+    let sourceVideoKey: string | undefined;
+    let sourceVideoName: string | undefined;
     if (isVideo) {
       if (options?.posterBlob) {
         posterKey = newId("poster");
@@ -576,6 +591,18 @@ export const useVault = create<State>((set, get) => ({
           posterKey = undefined;
         }
       }
+    } else if (options?.sourceVideoBlob) {
+      sourceVideoKey = newId("srcvid");
+      sourceVideoName = options.sourceVideoName || "video.mp4";
+      await putBlob(sourceVideoKey, options.sourceVideoBlob);
+    } else if (options?.preserveSourceVideo && prevImage) {
+      if (prevImage.sourceVideoKey) {
+        sourceVideoKey = prevImage.sourceVideoKey;
+        sourceVideoName = prevImage.sourceVideoName || "video.mp4";
+      } else if (isVideoMime(prevImage.mimeType)) {
+        sourceVideoKey = prevImage.cacheKey;
+        sourceVideoName = prevImage.filename || "video.mp4";
+      }
     }
     const nextMedia = {
       id: newId("ref"),
@@ -583,6 +610,8 @@ export const useVault = create<State>((set, get) => ({
       filename: file.name || (isVideo ? "video.mp4" : "image"),
       mimeType: file.type || "image/png",
       ...(posterKey ? { posterKey } : {}),
+      ...(sourceVideoKey ? { sourceVideoKey } : {}),
+      ...(sourceVideoName ? { sourceVideoName } : {}),
     };
     const datasets = get().datasets.map((page) => ({
       ...page,
@@ -590,9 +619,7 @@ export const useVault = create<State>((set, get) => ({
     }));
     writeDatasets(datasets);
     const stillUsed = new Set(
-      datasets
-        .flatMap((page) => page.items)
-        .flatMap((item) => item.images.flatMap((image) => (image.posterKey ? [image.cacheKey, image.posterKey] : [image.cacheKey]))),
+      datasets.flatMap((page) => page.items).flatMap((item) => item.images.flatMap(mediaBlobKeys)),
     );
     await deleteBlobs(removedKeys.filter((key) => !stillUsed.has(key)));
     set({ datasets });
@@ -607,6 +634,11 @@ export const useVault = create<State>((set, get) => ({
     );
   },
   updateCardPoster: async (id, posterBlob) => {
+    const mediaBlobKeys = (image: VaultItem["images"][number]) => [
+      image.cacheKey,
+      ...(image.posterKey ? [image.posterKey] : []),
+      ...(image.sourceVideoKey ? [image.sourceVideoKey] : []),
+    ];
     const target = get()
       .datasets.flatMap((page) => page.items)
       .find((item) => item.id === id);
@@ -629,13 +661,7 @@ export const useVault = create<State>((set, get) => ({
     writeDatasets(datasets);
     if (oldPosterKey) {
       const stillUsed = new Set(
-        datasets
-          .flatMap((page) => page.items)
-          .flatMap((item) =>
-            item.images.flatMap((image) =>
-              image.posterKey ? [image.cacheKey, image.posterKey] : [image.cacheKey],
-            ),
-          ),
+        datasets.flatMap((page) => page.items).flatMap((item) => item.images.flatMap(mediaBlobKeys)),
       );
       if (!stillUsed.has(oldPosterKey)) {
         await deleteBlobs([oldPosterKey]).catch(() => {});
@@ -645,29 +671,35 @@ export const useVault = create<State>((set, get) => ({
     get().toast("Video thumbnail updated.");
   },
   clearCardImage: async (id) => {
+    const mediaBlobKeys = (image: VaultItem["images"][number]) => [
+      image.cacheKey,
+      ...(image.posterKey ? [image.posterKey] : []),
+      ...(image.sourceVideoKey ? [image.sourceVideoKey] : []),
+    ];
     const target = get()
       .datasets.flatMap((page) => page.items)
       .find((item) => item.id === id);
     if (!target || !target.images.length) return;
     const wasVideo = isVideoMime(target.images[0]?.mimeType);
-    const removedKeys = target.images.flatMap((image) =>
-      image.posterKey ? [image.cacheKey, image.posterKey] : [image.cacheKey],
-    );
+    const removedKeys = target.images.flatMap(mediaBlobKeys);
     const datasets = get().datasets.map((page) => ({
       ...page,
       items: page.items.map((item) => (item.id === id ? { ...item, images: [] } : item)),
     }));
     writeDatasets(datasets);
     const stillUsed = new Set(
-      datasets
-        .flatMap((page) => page.items)
-        .flatMap((item) => item.images.flatMap((image) => (image.posterKey ? [image.cacheKey, image.posterKey] : [image.cacheKey]))),
+      datasets.flatMap((page) => page.items).flatMap((item) => item.images.flatMap(mediaBlobKeys)),
     );
     await deleteBlobs(removedKeys.filter((key) => !stillUsed.has(key)));
     set({ datasets });
     get().toast(wasVideo ? "Video cleared." : "Image cleared.");
   },
   deleteCards: async (ids) => {
+    const mediaBlobKeys = (image: VaultItem["images"][number]) => [
+      image.cacheKey,
+      ...(image.posterKey ? [image.posterKey] : []),
+      ...(image.sourceVideoKey ? [image.sourceVideoKey] : []),
+    ];
     const idSet = new Set(ids);
     const removed: VaultItem[] = [];
     const datasets = get()
@@ -681,11 +713,7 @@ export const useVault = create<State>((set, get) => ({
       }))
       .filter((page) => page.items.length > 0);
     writeDatasets(datasets);
-    await deleteBlobs(
-      removed.flatMap((item) =>
-        item.images.flatMap((image) => (image.posterKey ? [image.cacheKey, image.posterKey] : [image.cacheKey])),
-      ),
-    );
+    await deleteBlobs(removed.flatMap((item) => item.images.flatMap(mediaBlobKeys)));
     if (removed.length > 0) {
       pruneCardIdsFromLibraryFolders(new Set(removed.map((item) => item.id)));
     }
