@@ -1405,3 +1405,304 @@ body { min-width:320px; }
   border-top-color: var(--ct-mat);
 }
 
+/* ============================================================
+   Independent Folder Themes (scoped strictly to .folder-tile)
+   ============================================================ */
+
+.folder-tile-tab {
+  display: none;
+}
+
+/* Shared token wiring whenever any non-default folder theme or colorway is active */
+:root[data-folder-theme] .folder-tile .folder-tile-title {
+  color: var(--ft-fg);
+}
+:root[data-folder-theme] .folder-tile .folder-tile-meta {
+  color: var(--ft-muted);
+}
+:root[data-folder-theme] .folder-tile .folder-tile-icon {
+  background: var(--ft-icon-bg);
+  color: var(--ft-icon-fg);
+}
+:root[data-folder-theme] .folder-tile .folder-tile-menu-btn {
+  color: var(--ft-muted);
+}
+:root[data-folder-theme] .folder-tile .folder-tile-menu-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--ft-fg);
+}
+:root[data-folder-theme][data-folder-color-mode="light"] .folder-tile .folder-tile-menu-btn:hover {
+  background: rgba(0, 0, 0, 0.08);
+  color: var(--ft-fg);
+}
+:root[data-folder-theme] .folder-tile.folder-tile-has-thumb.folder-tile-is-grid .folder-tile-menu-btn {
+  background: rgba(0, 0, 0, 0.6);
+  color: #ffffff;
+}
+:root[data-folder-theme] .folder-tile.folder-tile-has-thumb.folder-tile-is-grid .folder-tile-menu-btn:hover {
+  background: rgba(0, 0, 0, 0.8);
+  color: #ffffff;
+}
+:root[data-folder-theme] .folder-tile.folder-tile-is-grid .folder-tile-media {
+  background: var(--ft-layer);
+}
+:root[data-folder-theme] .folder-tile.folder-tile-is-grid {
+  background: var(--ft-surface);
+  border-color: var(--ft-border);
+}
+:root[data-folder-theme] .folder-tile.folder-tile-is-grid:hover {
+  background: var(--ft-surface-hover);
+  border-color: var(--ft-border-hover);
+}
+:root[data-folder-theme] .folder-tile.folder-tile-is-list {
+  margin-bottom: 0.45rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--ft-border);
+  background: var(--ft-surface);
+  transition: background-color 180ms ease, border-color 180ms ease, transform 180ms ease;
+}
+:root[data-folder-theme] .folder-tile.folder-tile-is-list:hover {
+  background: var(--ft-surface-hover);
+  border-color: var(--ft-border-hover);
+}
+:root[data-folder-theme] .folder-tile.folder-tile-is-list .folder-tile-btn {
+  border-radius: inherit;
+  padding-left: 0.75rem;
+  padding-right: 3rem;
+}
+:root[data-folder-theme] .folder-tile.folder-tile-is-list .folder-tile-btn:hover {
+  background: transparent;
+}
+:root[data-folder-theme] .folder-tile.folder-tile-is-list .folder-tile-menu-btn {
+  right: 0.5rem;
+}
+
+/* 1. Vault Tile (non-classic colorways) */
+:root[data-folder-theme="default"] .folder-tile.folder-tile-is-grid {
+  box-shadow: 0 10px 24px -16px rgba(0, 0, 0, 0.72);
+}
+
+/* 2. Manila Tab — raised physical filing folder ear */
+:root[data-folder-theme="tabbed"] .folder-tile.folder-tile-is-grid {
+  margin-top: 11px;
+  height: calc(100% - 11px);
+  border-radius: 0 15px 15px 15px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 12px 26px -14px rgba(0, 0, 0, 0.75);
+}
+:root[data-folder-theme="tabbed"] .folder-tile.folder-tile-is-grid .folder-tile-btn {
+  border-radius: 0 14px 14px 14px;
+}
+:root[data-folder-theme="tabbed"] .folder-tile.folder-tile-is-grid .folder-tile-tab {
+  position: absolute;
+  top: -11px;
+  left: -1px;
+  display: block;
+  height: 12px;
+  width: 44%;
+  max-width: 118px;
+  min-width: 58px;
+  border-radius: 9px 10px 0 0;
+  border: 1px solid var(--ft-border);
+  border-bottom: none;
+  background: var(--ft-tab);
+  transition: background-color 180ms ease, border-color 180ms ease;
+  pointer-events: none;
+}
+:root[data-folder-theme="tabbed"] .folder-tile.folder-tile-is-grid:hover .folder-tile-tab {
+  border-color: var(--ft-border-hover);
+}
+:root[data-folder-theme="tabbed"] .folder-tile.folder-tile-is-grid .folder-tile-body {
+  border-top: 1px solid var(--ft-rule);
+}
+:root[data-folder-theme="tabbed"] .folder-tile.folder-tile-is-grid:not(.folder-tile-has-thumb) .folder-tile-body {
+  border-top: none;
+}
+:root[data-folder-theme="tabbed"] .folder-tile.folder-tile-is-list {
+  margin-top: 7px;
+  margin-bottom: 0.65rem;
+  border-radius: 0 12px 12px 12px;
+  box-shadow: 0 8px 18px -12px rgba(0, 0, 0, 0.65);
+}
+:root[data-folder-theme="tabbed"] .folder-tile.folder-tile-is-list .folder-tile-tab {
+  position: absolute;
+  top: -7px;
+  left: -1px;
+  display: block;
+  height: 8px;
+  width: 68px;
+  border-radius: 6px 7px 0 0;
+  border: 1px solid var(--ft-border);
+  border-bottom: none;
+  background: var(--ft-tab);
+  pointer-events: none;
+}
+
+/* 3. Mixtape Case — bold top color stripe & monospaced label */
+:root[data-folder-theme="cassette"] .folder-tile.folder-tile-is-grid {
+  border-radius: 0.5rem;
+  border-top: 7px solid var(--ft-accent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 14px 26px -14px rgba(0, 0, 0, 0.8);
+}
+:root[data-folder-theme="cassette"] .folder-tile.folder-tile-is-grid .folder-tile-btn {
+  border-radius: 0 0 0.42rem 0.42rem;
+}
+:root[data-folder-theme="cassette"] .folder-tile.folder-tile-is-list {
+  border-radius: 0.45rem;
+  border-top: 4px solid var(--ft-accent);
+  box-shadow: 0 8px 18px -12px rgba(0, 0, 0, 0.68);
+}
+:root[data-folder-theme="cassette"] .folder-tile .folder-tile-title {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8125rem;
+  letter-spacing: -0.015em;
+}
+:root[data-folder-theme="cassette"] .folder-tile .folder-tile-meta {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.6875rem;
+}
+:root[data-folder-theme="cassette"] .folder-tile.folder-tile-is-grid .folder-tile-icon {
+  border-radius: 0.35rem;
+}
+:root[data-folder-theme="cassette"] .folder-tile.folder-tile-is-list .folder-tile-icon {
+  border-radius: 0.35rem;
+}
+
+/* 4. Archive Binder — stitched cloth frame & warm serif title */
+:root[data-folder-theme="binder"] .folder-tile.folder-tile-is-grid {
+  border-radius: 0.85rem;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 14px 28px -16px rgba(0, 0, 0, 0.82);
+}
+:root[data-folder-theme="binder"] .folder-tile.folder-tile-is-grid::after {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border: 1px dashed var(--ft-rule);
+  border-radius: 0.55rem;
+  pointer-events: none;
+}
+:root[data-folder-theme="binder"] .folder-tile.folder-tile-is-grid.folder-tile-has-thumb::after {
+  inset: 5px;
+  border-color: var(--ft-rule);
+}
+:root[data-folder-theme="binder"] .folder-tile.folder-tile-is-grid .folder-tile-btn {
+  border-radius: 0.8rem;
+}
+:root[data-folder-theme="binder"] .folder-tile.folder-tile-is-list {
+  border-radius: 0.7rem;
+  box-shadow: 0 8px 18px -14px rgba(0, 0, 0, 0.68);
+}
+:root[data-folder-theme="binder"] .folder-tile.folder-tile-is-list::after {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border: 1px dashed var(--ft-rule);
+  border-radius: 0.45rem;
+  pointer-events: none;
+}
+:root[data-folder-theme="binder"] .folder-tile .folder-tile-title {
+  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+:root[data-folder-theme="binder"] .folder-tile .folder-tile-icon {
+  border-radius: 9999px;
+  border: 1px solid var(--ft-rule);
+}
+
+/* 5. Paper Stack — peeking offset backing sheets */
+:root[data-folder-theme="stacked"] .folder-tile {
+  isolation: isolate;
+}
+:root[data-folder-theme="stacked"] .folder-tile .folder-tile-btn {
+  position: relative;
+  z-index: 1;
+}
+:root[data-folder-theme="stacked"] .folder-tile.folder-tile-is-grid {
+  border-radius: 0.85rem;
+  margin-top: 6px;
+  height: calc(100% - 6px);
+  box-shadow: 0 12px 24px -14px rgba(0, 0, 0, 0.78);
+}
+:root[data-folder-theme="stacked"] .folder-tile.folder-tile-is-grid .folder-tile-btn {
+  border-radius: 0.8rem;
+  background: var(--ft-surface);
+}
+:root[data-folder-theme="stacked"] .folder-tile.folder-tile-is-grid::before,
+:root[data-folder-theme="stacked"] .folder-tile.folder-tile-is-grid::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 0.85rem;
+  border: 1px solid var(--ft-border);
+  background: var(--ft-tab);
+  z-index: -1;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
+  pointer-events: none;
+}
+:root[data-folder-theme="stacked"] .folder-tile.folder-tile-is-grid::before {
+  transform: translate(-3px, -5px) rotate(-1.6deg);
+  opacity: 0.78;
+}
+:root[data-folder-theme="stacked"] .folder-tile.folder-tile-is-grid::after {
+  background: var(--ft-layer);
+  transform: translate(4px, -3px) rotate(1.4deg);
+  opacity: 0.92;
+  z-index: -2;
+}
+:root[data-folder-theme="stacked"] .folder-tile.folder-tile-is-grid:hover::before {
+  transform: translate(-5px, -8px) rotate(-2.5deg);
+}
+:root[data-folder-theme="stacked"] .folder-tile.folder-tile-is-grid:hover::after {
+  transform: translate(6px, -5px) rotate(2.3deg);
+}
+:root[data-folder-theme="stacked"] .folder-tile.folder-tile-is-list {
+  margin-bottom: 0.72rem;
+  border-radius: 0.7rem;
+  box-shadow:
+    3px 3px 0 -1px var(--ft-tab),
+    3px 3px 0 0 var(--ft-border),
+    6px 6px 0 -1px var(--ft-layer),
+    6px 6px 0 0 var(--ft-border);
+}
+
+/* 6. Studio Crate — chunky color-block lid & dotted divider */
+:root[data-folder-theme="ticket"] .folder-tile.folder-tile-is-grid {
+  border-radius: 0.65rem;
+  border-top: 9px solid var(--ft-accent);
+  box-shadow: 0 12px 24px -14px rgba(0, 0, 0, 0.76);
+}
+:root[data-folder-theme="ticket"] .folder-tile.folder-tile-is-grid .folder-tile-btn {
+  border-radius: 0 0 0.58rem 0.58rem;
+}
+:root[data-folder-theme="ticket"] .folder-tile.folder-tile-is-grid .folder-tile-meta {
+  margin-top: 0.4rem;
+  padding-top: 0.35rem;
+  border-top: 1px dotted var(--ft-rule);
+}
+:root[data-folder-theme="ticket"] .folder-tile.folder-tile-is-list {
+  border-radius: 0.55rem;
+  border-top: 5px solid var(--ft-accent);
+  box-shadow: 0 8px 18px -12px rgba(0, 0, 0, 0.65);
+}
+:root[data-folder-theme="ticket"] .folder-tile .folder-tile-title {
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+:root[data-folder-theme="ticket"] .folder-tile .folder-tile-icon {
+  border-radius: 0.45rem;
+  border: 1px solid var(--ft-rule);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-folder-theme="stacked"] .folder-tile.folder-tile-is-grid::before,
+  :root[data-folder-theme="stacked"] .folder-tile.folder-tile-is-grid::after {
+    transition: none;
+  }
+}
+

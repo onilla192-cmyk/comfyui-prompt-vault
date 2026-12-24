@@ -431,12 +431,17 @@ export function LibraryFoldersView({
             <div
               key={folder.id}
               ref={menuOpen ? menuRef : undefined}
-              className={`group relative ${
+              className={`folder-tile group relative ${
                 grid
-                  ? "flex h-full min-h-[180px] flex-col rounded-2xl border border-white/[0.09] bg-[#222224] transition-colors hover:border-white/[0.2]"
-                  : "border-b border-white/[0.1]"
+                  ? `folder-tile-is-grid flex h-full min-h-[180px] flex-col rounded-2xl border border-white/[0.09] bg-[#222224] transition-colors hover:border-white/[0.2]${
+                      folder.thumbnailKey ? " folder-tile-has-thumb" : ""
+                    }`
+                  : `folder-tile-is-list border-b border-white/[0.1]${
+                      folder.thumbnailKey ? " folder-tile-has-thumb" : ""
+                    }`
               }`}
             >
+              <span aria-hidden="true" className="folder-tile-tab" />
               <button
                 type="button"
                 onClick={() => setCurrentFolderId(folder.id)}
@@ -444,19 +449,19 @@ export function LibraryFoldersView({
                 className={
                   grid
                     ? folder.thumbnailKey
-                      ? "card-depth flex h-full w-full flex-col overflow-hidden rounded-2xl text-left"
-                      : "card-depth flex h-full w-full flex-col items-center justify-center gap-2.5 rounded-2xl p-5 text-center"
-                    : "card-depth flex w-full items-center gap-3.5 py-3 pr-11 text-left transition-colors hover:bg-white/[0.03]"
+                      ? "folder-tile-btn card-depth flex h-full w-full flex-col overflow-hidden rounded-2xl text-left"
+                      : "folder-tile-btn card-depth flex h-full w-full flex-col items-center justify-center gap-2.5 rounded-2xl p-5 text-center"
+                    : "folder-tile-btn card-depth flex w-full items-center gap-3.5 py-3 pr-11 text-left transition-colors hover:bg-white/[0.03]"
                 }
               >
                 {grid && folder.thumbnailKey ? (
                   <>
-                    <span className="relative block aspect-[4/3] w-full overflow-hidden bg-[#151517] [contain:layout_paint]">
+                    <span className="folder-tile-media relative block aspect-[4/3] w-full overflow-hidden bg-[#151517] [contain:layout_paint]">
                       <FolderThumbnail thumbnailKey={folder.thumbnailKey} />
                     </span>
-                    <span className="w-full shrink-0 px-3.5 py-2.5">
-                      <strong className="block truncate text-sm font-semibold text-[#f5f5f7]">{folder.name}</strong>
-                      <span className="mt-0.5 block text-xs tabular-nums text-[#8e8e93]">{metaText}</span>
+                    <span className="folder-tile-body w-full shrink-0 px-3.5 py-2.5">
+                      <strong className="folder-tile-title block truncate text-sm font-semibold text-[#f5f5f7]">{folder.name}</strong>
+                      <span className="folder-tile-meta mt-0.5 block text-xs tabular-nums text-[#8e8e93]">{metaText}</span>
                     </span>
                   </>
                 ) : (
@@ -464,8 +469,8 @@ export function LibraryFoldersView({
                     <span
                       className={
                         grid
-                          ? "grid size-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-[#0a84ff]/15 text-[#409cff]"
-                          : "grid size-10 shrink-0 place-items-center overflow-hidden rounded-xl bg-[#0a84ff]/15 text-[#409cff]"
+                          ? "folder-tile-icon grid size-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-[#0a84ff]/15 text-[#409cff]"
+                          : "folder-tile-icon grid size-10 shrink-0 place-items-center overflow-hidden rounded-xl bg-[#0a84ff]/15 text-[#409cff]"
                       }
                     >
                       {folder.thumbnailKey ? (
@@ -474,9 +479,9 @@ export function LibraryFoldersView({
                         <FolderIcon className={grid ? "size-6" : "size-5"} />
                       )}
                     </span>
-                    <span className="min-w-0">
-                      <strong className="block truncate text-sm font-semibold text-[#f5f5f7]">{folder.name}</strong>
-                      <span className="mt-0.5 block text-xs tabular-nums text-[#8e8e93]">{metaText}</span>
+                    <span className="folder-tile-body min-w-0">
+                      <strong className="folder-tile-title block truncate text-sm font-semibold text-[#f5f5f7]">{folder.name}</strong>
+                      <span className="folder-tile-meta mt-0.5 block text-xs tabular-nums text-[#8e8e93]">{metaText}</span>
                     </span>
                   </>
                 )}
@@ -491,7 +496,7 @@ export function LibraryFoldersView({
                   event.stopPropagation();
                   setMenuFolderId(menuOpen ? null : folder.id);
                 }}
-                className={`absolute grid size-8 place-items-center rounded-lg transition-colors ${
+                className={`folder-tile-menu-btn absolute z-10 grid size-8 place-items-center rounded-lg transition-colors ${
                   grid && folder.thumbnailKey
                     ? "top-2.5 right-2.5 bg-black/60 text-white backdrop-blur-xs hover:bg-black/80"
                     : grid

@@ -11,6 +11,7 @@ import {
 import { isVaultExportPayload, normalizeVaultExportPayload, summarizeVaultExportPayload } from "@/lib/vault/backup-format";
 import { useLibraryFolderCardIds } from "@/lib/vault/library-folder-refs";
 import { getCardThemeDefinition, getThemePalette, useCardThemeState } from "@/lib/vault/card-theme";
+import { useFolderThemeState } from "@/lib/vault/folder-theme";
 import { allCards, useVault, visibleVaultCards } from "@/lib/vault/store";
 import { cardDepthHandlers } from "@/lib/vault/use-card-depth";
 import type { VaultItem } from "@/lib/vault/types";
@@ -27,6 +28,7 @@ import { PresetsWorkspace } from "./presets-workspace";
 
 export function VaultApp() {
   useCardThemeState();
+  useFolderThemeState();
   const boot = useVault((state) => state.boot);
   const notice = useVault((state) => state.notice);
   const screen = useVault((state) => state.screen);
