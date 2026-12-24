@@ -5,120 +5,43 @@ import {
   browserPopupRedirectResolver,
   getAuth,
   indexedDBLocalPersistence,
+  onAuthStateChanged,
   setPersistence,
   signInWithPopup,
   signOut,
   type User,
 } from "firebase/auth";
-import {
-  doc,
-  getDocFromServer,
-  getFirestore,
-  initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
-} from "firebase/firestore";
 import firebaseConfig from "../../firebase-applet-config.json";
 
 const app = initializeApp(firebaseConfig);
-function createDb() {
-  if (typeof window === "undefined") {
-    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
-  }
-  try {
-    return initializeFirestore(
-      app,
-      {
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager(),
-        }),
-      },
-      firebaseConfig.firestoreDatabaseId,
-    );
-  } catch {
-    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
-  }
-}
-export const db = createDb();
 export const auth = getAuth(app);
+
+export const DRIVE_SCOPES = ["https://www.googleapis.com/auth/drive.file"] as const;
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: "select_account" });
-
-export enum OperationType {
-  CREATE = "create",
-  UPDATE = "update",
-  DELETE = "delete",
-  LIST = "list",
-  GET = "get",
-  WRITE = "write",
+for (const scope of DRIVE_SCOPES) {
+  googleProvider.addScope(scope);
 }
 
-export interface FirestoreErrorInfo {
-  error: string;
-  operationType: OperationType;
-  path: string | null;
-  authInfo: {
-    userId?: string | null;
-    email?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
-  };
-}
+// In-memory only OAuth access token cache for Google Drive API calls.
+// Never stored in localStorage or sessionStorage.
+let cachedDriveAccessToken: string | null = null;
 
-export function handleFirestoreError(
-  error: unknown,
-  operationType: OperationType,
-  path: string | null,
-): never {
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
-    },
-    operationType,
-    path,
-  };
-  console.error("Firestore Error: ", JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
-}
-
-export async function testConnection(): Promise<void> {
-  if (typeof window === "undefined") return;
-  try {
-    await getDocFromServer(doc(db, "test", "connection"));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes("the client is offline")) {
-      console.error("Please check your Firebase configuration.");
+if (typeof window !== "undefined") {
+  onAuthStateChanged(auth, (user) => {
+    if (!user) {
+      cachedDriveAccessToken = null;
     }
-  }
+  });
 }
 
-export function safeAvatarUrl(raw: string | null | undefined): string {
-  if (!raw) return "";
-  try {
-    const parsed = new URL(raw);
-    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
-      return parsed.toString();
-    }
-    return "";
-  } catch {
-    return "";
-  }
+export function getCachedDriveAccessToken(): string | null {
+  return cachedDriveAccessToken;
+}
+
+export function clearCachedDriveAccessToken(): void {
+  cachedDriveAccessToken = null;
 }
 
 export function getAuthErrorCode(reason: unknown): string {
@@ -170,24 +93,21 @@ async function ensureAuthPersistence(): Promise<void> {
   }
 }
 
-export async function ensureAuthTokenReady(): Promise<void> {
-  if (!auth.currentUser) return;
-  try {
-    await auth.currentUser.getIdToken(false);
-  } catch {
-    // Let Firestore surface auth errors if token cannot be acquired
-  }
-}
-
-export async function signInWithGoogle(): Promise<User> {
+export async function connectGoogleDriveToken(): Promise<{ user: User; accessToken: string }> {
   if (typeof window === "undefined") {
-    throw new Error("Google sign-in is only available in the browser.");
+    throw new Error("Google Drive connection is only available in the browser.");
   }
   await ensureAuthPersistence();
   const result = await signInWithPopup(auth, googleProvider, browserPopupRedirectResolver);
-  return result.user;
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  if (!credential?.accessToken) {
+    throw new Error("Could not get Google Drive permission. Please try again.");
+  }
+  cachedDriveAccessToken = credential.accessToken;
+  return { user: result.user, accessToken: credential.accessToken };
 }
 
 export async function signOutFromGoogle(): Promise<void> {
+  cachedDriveAccessToken = null;
   await signOut(auth);
 }

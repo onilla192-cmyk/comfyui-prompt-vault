@@ -24,23 +24,10 @@ import {
 
 type ViewerTab = "cards" | "media" | "presets" | "raw";
 
-type MirrorSummary = {
-  active: boolean;
-  savedAt: number | null;
-  lastSyncedAt: number | null;
-  cards: number;
-  favorites: number;
-  presets: number;
-  folders: number;
-  favoriteTitles: string[];
-};
-
 type BlobEntry = {
   key: string;
-  kind: "Account copy" | "Cloud cache" | "Local media";
   mimeType: string;
   size: number;
-  mirrorSummary?: MirrorSummary;
   blob: Blob;
 };
 
@@ -400,54 +387,14 @@ export function IndexedDbViewerDialog({ onClose }: { onClose: () => void }) {
       const parsedBlobs: BlobEntry[] = [];
       for (const { key, value } of rawBlobs) {
         if (!(value instanceof Blob)) continue;
-        const kind: BlobEntry["kind"] = key.startsWith("cloud-mirror-")
-          ? "Account copy"
-          : key.startsWith("cloud-")
-            ? "Cloud cache"
-            : "Local media";
-        let mirrorSummary: MirrorSummary | undefined;
-        if (kind === "Account copy") {
-          try {
-            const parsed = JSON.parse(await value.text()) as {
-              active?: boolean;
-              savedAt?: number;
-              lastSyncedAt?: number | null;
-              datasets?: Dataset[];
-              presets?: Preset[];
-              folders?: Folder[];
-            };
-            const allItems = Array.isArray(parsed.datasets)
-              ? parsed.datasets.flatMap((ds) => (Array.isArray(ds.items) ? ds.items : []))
-              : [];
-            const favItems = allItems.filter((item) => !!item.favorited);
-            mirrorSummary = {
-              active: parsed.active !== false,
-              savedAt: typeof parsed.savedAt === "number" ? parsed.savedAt : null,
-              lastSyncedAt: typeof parsed.lastSyncedAt === "number" ? parsed.lastSyncedAt : null,
-              cards: allItems.length,
-              favorites: favItems.length,
-              presets: Array.isArray(parsed.presets) ? parsed.presets.length : 0,
-              folders: Array.isArray(parsed.folders) ? parsed.folders.length : 0,
-              favoriteTitles: favItems.map((item) => item.name || "Untitled card"),
-            };
-          } catch {
-            mirrorSummary = undefined;
-          }
-        }
         parsedBlobs.push({
           key,
-          kind,
           mimeType: value.type || "application/octet-stream",
           size: value.size,
-          ...(mirrorSummary ? { mirrorSummary } : {}),
           blob: value,
         });
       }
-      parsedBlobs.sort((a, b) => {
-        const order = { "Account copy": 0, "Local media": 1, "Cloud cache": 2 };
-        if (order[a.kind] !== order[b.kind]) return order[a.kind] - order[b.kind];
-        return b.size - a.size;
-      });
+      parsedBlobs.sort((a, b) => b.size - a.size);
       setBlobs(parsedBlobs);
       setPresets(rawPresets.map((row) => row.value).filter((row) => row && typeof row.id === "string"));
       setFolders(rawFolders.map((row) => row.value).filter((row) => row && typeof row.id === "string"));
@@ -514,10 +461,6 @@ export function IndexedDbViewerDialog({ onClose }: { onClose: () => void }) {
     [allLocalCards],
   );
   const totalBlobBytes = useMemo(() => blobs.reduce((sum, entry) => sum + entry.size, 0), [blobs]);
-  const activeMirror = useMemo(
-    () => blobs.find((entry) => entry.kind === "Account copy" && entry.mirrorSummary?.active),
-    [blobs],
-  );
   const folderNameById = useMemo(() => {
     const map = new Map<string, string>();
     for (const folder of folders) map.set(folder.id, folder.name);
@@ -541,7 +484,6 @@ export function IndexedDbViewerDialog({ onClose }: { onClose: () => void }) {
     return blobs.filter(
       (entry) =>
         entry.key.toLowerCase().includes(q) ||
-        entry.kind.toLowerCase().includes(q) ||
         entry.mimeType.toLowerCase().includes(q),
     );
   }, [blobs, q]);
@@ -623,14 +565,6 @@ export function IndexedDbViewerDialog({ onClose }: { onClose: () => void }) {
                 <span>{presets.length} presets</span>
                 <span className="mx-2 text-[#5c5c63]">·</span>
                 <span>{formatBytes(totalBlobBytes)} media</span>
-                {activeMirror?.mirrorSummary ? (
-                  <>
-                    <span className="mx-2 text-[#5c5c63]">·</span>
-                    <span className="text-[#70e68f]">
-                      Account copy saved ({activeMirror.mirrorSummary.cards} cards)
-                    </span>
-                  </>
-                ) : null}
               </>
             )}
           </p>
@@ -790,14 +724,6 @@ export function IndexedDbViewerDialog({ onClose }: { onClose: () => void }) {
                                 {entry.key}
                               </p>
                               <p className="mt-0.5 truncate text-xs text-[#8e8e93]">
-                                <span
-                                  className={
-                                    entry.kind === "Account copy" ? "text-[#70e68f]" : undefined
-                                  }
-                                >
-                                  {entry.kind}
-                                </span>
-                                <span className="mx-1.5">·</span>
                                 <span>{entry.mimeType}</span>
                               </p>
                             </div>
@@ -808,43 +734,7 @@ export function IndexedDbViewerDialog({ onClose }: { onClose: () => void }) {
                         </button>
                         {isOpen ? (
                           <div className="pb-5 pl-7">
-                            {entry.mirrorSummary ? (
-                              <div className="space-y-3 text-sm text-[#e5e5ea]">
-                                <p className="text-xs text-[#a1a1a6] tabular-nums">
-                                  {entry.mirrorSummary.active ? "Active" : "Cleared"}
-                                  <span className="mx-1.5">·</span>
-                                  {entry.mirrorSummary.cards} cards
-                                  <span className="mx-1.5">·</span>
-                                  <span className="text-[#f5c542]">
-                                    {entry.mirrorSummary.favorites} favorites
-                                  </span>
-                                  <span className="mx-1.5">·</span>
-                                  {entry.mirrorSummary.presets} presets
-                                  <span className="mx-1.5">·</span>
-                                  {entry.mirrorSummary.folders} folders
-                                </p>
-                                <p className="text-xs text-[#8e8e93]">
-                                  Saved {formatDateTime(entry.mirrorSummary.savedAt)}
-                                  <span className="mx-1.5">·</span>
-                                  Last sync {formatDateTime(entry.mirrorSummary.lastSyncedAt)}
-                                </p>
-                                {entry.mirrorSummary.favoriteTitles.length > 0 ? (
-                                  <div className="pt-1">
-                                    <p className="text-xs text-[#8e8e93]">Favorited cards</p>
-                                    <ul className="mt-1.5 space-y-1 text-sm text-[#e5e5ea]">
-                                      {entry.mirrorSummary.favoriteTitles.slice(0, 30).map((title, idx) => (
-                                        <li key={`${title}-${idx}`} className="flex items-center gap-2">
-                                          <Star className="size-3.5 shrink-0 fill-[#f5c542] text-[#f5c542]" />
-                                          <span className="truncate">{title}</span>
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  </div>
-                                ) : null}
-                              </div>
-                            ) : (
-                              <BlobPreview blob={entry.blob} />
-                            )}
+                            <BlobPreview blob={entry.blob} />
                           </div>
                         ) : null}
                       </div>

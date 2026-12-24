@@ -13,9 +13,9 @@ import { useLibraryFolderCardIds } from "@/lib/vault/library-folder-refs";
 import { allCards, useVault, visibleVaultCards } from "@/lib/vault/store";
 import { cardDepthHandlers } from "@/lib/vault/use-card-depth";
 import type { VaultItem } from "@/lib/vault/types";
-import { ArrowLeft, Check, ChevronLeft, ChevronRight, Cloud, Copy, Download, Film, Image as ImageIcon, ImagePlus, Layers, Link2, Maximize2, Menu, Minimize2, Star, Trash2, Upload, X } from "lucide-react";
-import { CloudAccountMenuSection, CloudAvatar } from "./cloud-account-menu";
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, Copy, Film, Image as ImageIcon, ImagePlus, Layers, Link2, Maximize2, Menu, Minimize2, Star, Trash2, Upload, X } from "lucide-react";
 import { ErrorBoundary } from "./error-boundary";
+import { GoogleDriveBackupDialog, GoogleDriveDrawerSection } from "./google-drive-section";
 import { IndexedDbViewerDialog } from "./indexeddb-viewer";
 import { LibraryExportDialog } from "./library-export-dialog";
 import { LibrarySelectPill, SelectCheckbox } from "./library-command-pill";
@@ -25,7 +25,6 @@ import { PresetsWorkspace } from "./presets-workspace";
 
 export function VaultApp() {
   const boot = useVault((state) => state.boot);
-  const initAuth = useVault((state) => state.initAuth);
   const notice = useVault((state) => state.notice);
   const screen = useVault((state) => state.screen);
   const setScreen = useVault((state) => state.setScreen);
@@ -33,8 +32,7 @@ export function VaultApp() {
 
   useEffect(() => {
     void boot();
-    return initAuth();
-  }, [boot, initAuth]);
+  }, [boot]);
 
   const dockMode: "vault" | "favorites" | "blank" | null =
     screen.name === "vault"
@@ -97,203 +95,8 @@ export function VaultApp() {
             {notice.text}
           </p>
         ) : null}
-        <SyncProgressBanner />
-        <DeleteCloudDataDialog />
       </div>
     </ErrorBoundary>
-  );
-}
-
-function SyncProgressBanner() {
-  const syncStatus = useVault((s) => s.syncStatus);
-  const syncProgress = useVault((s) => s.syncProgress);
-  const cancelSync = useVault((s) => s.cancelSync);
-  const notice = useVault((s) => s.notice);
-  const screen = useVault((s) => s.screen);
-
-  const isDeleting = syncStatus === "deleting";
-  if (!isDeleting) return null;
-  const percent =
-    syncProgress && syncProgress.total > 0
-      ? Math.min(100, Math.round((syncProgress.completed / syncProgress.total) * 100))
-      : 0;
-  const hasFooter =
-    screen.name === "preset" || screen.name === "presets" || screen.name === "card" || screen.name === "favorites" || screen.name === "blank";
-  const bottomClass = notice
-    ? hasFooter
-      ? "bottom-36 lg:bottom-5"
-      : "bottom-20 lg:bottom-5"
-    : hasFooter
-      ? "bottom-20 lg:bottom-5"
-      : "bottom-5";
-
-  return (
-    <div
-      role="status"
-      aria-live="polite"
-      className={`fixed left-1/2 z-40 w-[min(22rem,calc(100%-2rem))] -translate-x-1/2 rounded-2xl border border-white/[0.12] bg-[#1e1e21]/95 px-3.5 py-2.5 shadow-2xl backdrop-blur-md lg:right-5 lg:left-auto lg:translate-x-0 ${bottomClass}`}
-    >
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="truncate font-semibold text-[#f5f5f7]">
-              {syncProgress?.label ||
-                (isDeleting ? "Deleting synced data…" : syncStatus === "loading" ? "Loading cloud…" : "Syncing…")}
-            </span>
-            <span className="shrink-0 tabular-nums text-[#a1a1a6]">{percent}%</span>
-          </div>
-          <div
-            role="progressbar"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={percent}
-            className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]"
-          >
-            <div
-              className={`h-full rounded-full transition-[width] duration-150 ${
-                isDeleting ? "bg-[#ff453a]" : "bg-[#0a84ff]"
-              }`}
-              style={{ width: `${Math.max(4, percent)}%` }}
-            />
-          </div>
-          <p className="mt-1 text-[10px] tabular-nums text-[#8e8e93]">
-            {syncProgress ? `${syncProgress.completed} / ${syncProgress.total}` : "Starting…"}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => cancelSync()}
-          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-white/[0.12] bg-white/[0.06] px-2.5 text-xs font-medium text-[#e5e5ea] transition-colors hover:bg-white/[0.14]"
-        >
-          <X className="size-3.5 shrink-0" />
-          <span>Cancel</span>
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function DeleteCloudDataDialog() {
-  const open = useVault((s) => s.deleteCloudConfirmOpen);
-  const cloudUser = useVault((s) => s.cloudUser);
-  const close = useVault((s) => s.closeDeleteCloudConfirm);
-  const deleteSyncedData = useVault((s) => s.deleteSyncedData);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open, close]);
-
-  if (!open || !cloudUser) return null;
-
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
-      onClick={close}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="delete-cloud-title"
-        onClick={(event) => event.stopPropagation()}
-        className="w-full max-w-sm rounded-2xl border border-white/[0.12] bg-[#1e1e21] p-5 shadow-2xl"
-      >
-        <div className="flex items-start gap-3">
-          <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-[#ff453a]/30 bg-[#ff453a]/15 text-[#ff857e]">
-            <Trash2 className="size-4" />
-          </span>
-          <div className="min-w-0">
-            <h2 id="delete-cloud-title" className="text-[15px] font-semibold text-[#f5f5f7]">
-              Delete synced cloud data?
-            </h2>
-            <p className="mt-1.5 text-[13px] leading-relaxed text-[#a1a1a6]">
-              Are you sure you want to permanently remove all cards, presets, folders, and images synced to{" "}
-              <span className="font-medium text-[#e5e5ea]">{cloudUser.email}</span>? Your local browser data on this
-              device will stay untouched.
-            </p>
-          </div>
-        </div>
-        <div className="mt-5 flex items-center justify-end gap-2">
-          <button
-            type="button"
-            onClick={close}
-            className="min-h-[38px] rounded-xl border border-white/[0.12] bg-white/[0.06] px-4 text-[13px] font-semibold text-[#e5e5ea] transition-colors hover:bg-white/[0.12]"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={() => void deleteSyncedData()}
-            className="min-h-[38px] rounded-xl border border-[#ff453a]/50 bg-[#ff453a] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#ff5e54]"
-          >
-            Delete synced data
-          </button>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
-function PresetsAccountDropdown() {
-  const cloudUser = useVault((s) => s.cloudUser);
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (event: PointerEvent) => {
-      if (ref.current?.contains(event.target as Node)) return;
-      setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
-  return (
-    <div className="relative" ref={ref}>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((prev) => !prev)}
-        className={`inline-flex h-9 items-center gap-2 rounded-xl border px-2.5 text-xs font-semibold transition-colors ${
-          open
-            ? "border-[#0a84ff]/45 bg-[#0a84ff]/16 text-white"
-            : "border-white/[0.12] bg-[#242426] text-[#e5e5ea] hover:border-white/[0.22] hover:bg-[#2c2c2e]"
-        }`}
-      >
-        {cloudUser ? (
-          <>
-            <CloudAvatar photoURL={cloudUser.photoURL} name={cloudUser.displayName || cloudUser.email} size="xs" />
-            <span className="max-w-[120px] truncate">{cloudUser.displayName || "Account"}</span>
-          </>
-        ) : (
-          <>
-            <Cloud className="size-3.5 text-[#409cff]" />
-            <span>Sync</span>
-          </>
-        )}
-      </button>
-      {open ? (
-        <div
-          role="menu"
-          className="absolute right-0 z-40 mt-2 w-[264px] rounded-2xl border border-white/[0.12] bg-[#1e1e21] p-2 shadow-2xl"
-        >
-          <CloudAccountMenuSection compact onActionDone={() => setOpen(false)} />
-        </div>
-      ) : null}
-    </div>
   );
 }
 
@@ -321,7 +124,6 @@ function Library({ slideDir }: { slideDir: "prev" | "next" | null }) {
     >
       {mode === "presets" ? (
         <header className="app-header hidden items-center justify-end gap-3 border-b border-line pb-4 lg:flex">
-          <PresetsAccountDropdown />
           <div className="flex shrink-0 gap-1" role="tablist">
             <Tab active={false} onClick={() => setScreen({ name: "vault" })}>
               Library
@@ -378,38 +180,15 @@ function VaultGrid({ favoritesOnly = false }: { favoritesOnly?: boolean }) {
   const selected = useVault((s) => s.selected);
   const toggleSelected = useVault((s) => s.toggleSelected);
   const setScreen = useVault((s) => s.setScreen);
-  const cloudUser = useVault((s) => s.cloudUser);
-  const syncStatus = useVault((s) => s.syncStatus);
-  const syncError = useVault((s) => s.syncError);
-  const syncNow = useVault((s) => s.syncNow);
   const [creating, setCreating] = useState(false);
   const folderedCardIds = useLibraryFolderCardIds();
   const rawCards = visibleVaultCards(datasets, favoritesOnly);
   const cards = favoritesOnly ? rawCards : rawCards.filter((item) => !folderedCardIds.has(item.id));
   const depthHandlers = cardDepthHandlers({ maxTilt: grid ? 6 : 2.2, parallax: grid ? 5 : 2 });
   const newCardDepth = cardDepthHandlers({ maxTilt: grid ? 5 : 2, parallax: 0 });
-  const quotaBlocked = !!cloudUser && syncStatus === "error" && !!syncError;
 
   return (
     <section className={`${grid ? "board is-grid mt-0!" : "mt-0"}${selectMode ? " pb-16" : ""}`}>
-      {!favoritesOnly && quotaBlocked ? (
-        <div
-          className={`mb-3 flex flex-col gap-2 rounded-2xl border border-[#ff453a]/25 bg-[#ff453a]/10 px-4 py-3 text-xs text-[#ffb4ae] sm:flex-row sm:items-center sm:justify-between ${
-            grid ? "col-span-full mb-0!" : ""
-          }`}
-        >
-          <p className="leading-relaxed">
-            {syncError} No saved copy of your synced account was found on this browser yet, so you're seeing local browser cards.
-          </p>
-          <button
-            type="button"
-            onClick={() => void syncNow()}
-            className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.14] bg-[#2a2a2e] px-3 text-xs font-semibold text-[#f5f5f7] transition-colors hover:bg-[#343438]"
-          >
-            Retry
-          </button>
-        </div>
-      ) : null}
       {favoritesOnly ? null : (
         <button
           type="button"
@@ -452,23 +231,10 @@ function VaultGrid({ favoritesOnly = false }: { favoritesOnly?: boolean }) {
           }`}
         >
           <Star className="size-6 text-[#8e8e93]" />
-          <p className="mt-3 text-sm font-semibold text-[#f5f5f7]">
-            {quotaBlocked ? "Cloud favorites unavailable right now" : "No favorite cards yet"}
-          </p>
+          <p className="mt-3 text-sm font-semibold text-[#f5f5f7]">No favorite cards yet</p>
           <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-[#98989f]">
-            {quotaBlocked
-              ? `${syncError} No saved copy of your synced favorites was stored on this browser yet.`
-              : "Open any card and tap Favorite to keep it here."}
+            Open any card and tap Favorite to keep it here.
           </p>
-          {quotaBlocked ? (
-            <button
-              type="button"
-              onClick={() => void syncNow()}
-              className="mt-4 inline-flex h-9 items-center rounded-xl border border-white/[0.14] bg-[#2a2a2e] px-4 text-xs font-semibold text-[#f5f5f7] transition-colors hover:bg-[#343438]"
-            >
-              Retry
-            </button>
-          ) : null}
         </div>
       ) : null}
       {creating && !favoritesOnly ? <CreateCard onClose={() => setCreating(false)} /> : null}
@@ -531,17 +297,13 @@ function VaultDock({
   const clearLibrary = useVault((s) => s.clearLibrary);
   const toggleGrid = useVault((s) => s.toggleLayout);
   const grid = useVault((s) => !!s.layouts.library);
-  const cloudUser = useVault((s) => s.cloudUser);
-  const datasets = useVault((s) => s.datasets);
-  const savingToLocal = useVault((s) => s.savingToLocal);
-  const transferCardsToLocal = useVault((s) => s.transferCardsToLocal);
   const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState<{ folderId: string | null } | null>(null);
+  const [driveOpen, setDriveOpen] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [storageViewerOpen, setStorageViewerOpen] = useState(false);
   const [menu, setMenu] = useState(false);
   const closeMenu = () => setMenu(false);
-  const presentedCards = visibleVaultCards(datasets, favoritesActive);
 
   return (
     <>
@@ -616,26 +378,11 @@ function VaultDock({
                 </div>
               </div>
 
-              {/* Google Account & Sync */}
-              <div className="rounded-2xl border border-white/[0.08] bg-[#242427]/85 p-2">
-                <CloudAccountMenuSection compact onActionDone={closeMenu} />
-                {cloudUser && activeMode !== "blank" ? (
-                  <div className="mt-1.5 border-t border-white/[0.06] px-1 pt-2">
-                    <button
-                      type="button"
-                      disabled={savingToLocal || presentedCards.length === 0}
-                      onClick={() => {
-                        closeMenu();
-                        void transferCardsToLocal(presentedCards.map((item) => item.id));
-                      }}
-                      className="flex min-h-[38px] w-full items-center justify-center gap-2 rounded-xl border border-white/[0.12] bg-white/[0.05] px-3 text-xs font-semibold text-[#e5e5ea] transition-colors hover:bg-white/[0.1] disabled:opacity-45"
-                    >
-                      <Download className="size-3.5 shrink-0 text-[#409cff]" />
-                      <span>{savingToLocal ? "Saving…" : "Save to browser"}</span>
-                    </button>
-                  </div>
-                ) : null}
-              </div>
+              {/* Google Drive JSON Backup & Restore */}
+              <GoogleDriveDrawerSection
+                onCloseDrawer={closeMenu}
+                onOpenManager={() => setDriveOpen(true)}
+              />
 
               {/* Options Grid */}
               <div>
@@ -762,15 +509,12 @@ function VaultDock({
             onClose={() => setExporting(null)}
           />
         ) : null}
+        {driveOpen ? <GoogleDriveBackupDialog onClose={() => setDriveOpen(false)} /> : null}
         {storageViewerOpen ? <IndexedDbViewerDialog onClose={() => setStorageViewerOpen(false)} /> : null}
         {confirmClear ? (
           <Confirm
             title="Clear the whole library?"
-            body={
-              cloudUser
-                ? "Cards are cleared from your signed-in Google account view. Your default local browser data stays untouched."
-                : "Imported cards, handmade cards, and their images are removed from this browser. Created presets stay."
-            }
+            body="Imported cards, handmade cards, and their images are removed from this browser. Created presets stay."
             confirmLabel="Clear library"
             onCancel={() => setConfirmClear(false)}
             onConfirm={() => {

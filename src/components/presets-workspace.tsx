@@ -44,7 +44,6 @@ import { CulledImage } from "@/lib/vault/media-culling";
 import { useVault } from "@/lib/vault/store";
 import { cardDepthHandlers } from "@/lib/vault/use-card-depth";
 import type { Folder, Preset, PresetTag, Thumbnail } from "@/lib/vault/types";
-import { CloudAccountMenuSection } from "./cloud-account-menu";
 
 type SortMode = "starred" | "newest" | "oldest" | "title-asc" | "title-desc";
 
@@ -167,9 +166,6 @@ export function PresetsWorkspace({
   const savePresetDraft = useVault((s) => s.savePresetDraft);
   const convertPreset = useVault((s) => s.convertPreset);
   const convertPresetFolderToLibrary = useVault((s) => s.convertPresetFolderToLibrary);
-  const cloudUser = useVault((s) => s.cloudUser);
-  const savingPresetsToLocal = useVault((s) => s.savingPresetsToLocal);
-  const transferPresetsToLocal = useVault((s) => s.transferPresetsToLocal);
   const toast = useVault((s) => s.toast);
 
   const [browseAll, setBrowseAll] = useState(false);
@@ -672,28 +668,7 @@ export function PresetsWorkspace({
             <Download className="size-4 shrink-0 text-[#8e8e93]" />
             <span className="truncate">Export all presets</span>
           </button>
-          {cloudUser ? (
-            <button
-              type="button"
-              disabled={savingPresetsToLocal || (!presets.length && !folders.length)}
-              onClick={() => {
-                setMobileFoldersOpen(false);
-                void transferPresetsToLocal();
-              }}
-              className={`flex w-full items-center gap-2.5 rounded-xl px-3 font-medium text-[#70b8ff] transition-colors hover:bg-[#0a84ff]/12 hover:text-white disabled:opacity-45 ${
-                isMobileSheet ? "min-h-[44px] text-[14px]" : "h-8 rounded-lg px-2.5 text-xs"
-              }`}
-            >
-              <Download className="size-4 shrink-0 text-[#409cff]" />
-              <span className="truncate">{savingPresetsToLocal ? "Saving to browser…" : "Save all to browser"}</span>
-            </button>
-          ) : null}
         </div>
-        {isMobileSheet ? (
-          <div className="mt-4 rounded-2xl border border-white/[0.08] bg-[#1a1a1c] p-2">
-            <CloudAccountMenuSection onActionDone={() => setMobileFoldersOpen(false)} />
-          </div>
-        ) : null}
       </div>
     </div>
   );
@@ -809,18 +784,6 @@ export function PresetsWorkspace({
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
-              {cloudUser ? (
-                <button
-                  type="button"
-                  disabled={savingPresetsToLocal || (!presets.length && !folders.length)}
-                  onClick={() => void transferPresetsToLocal()}
-                  title="Save all synced presets and folders to this browser's IndexedDB storage"
-                  className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-white/[0.12] bg-[#242426] px-3.5 text-[13px] font-medium text-[#f5f5f7] transition-colors hover:border-white/[0.22] hover:bg-[#2c2c2e] disabled:opacity-45"
-                >
-                  <Download className="size-4 text-[#409cff]" />
-                  <span>{savingPresetsToLocal ? "Saving…" : "Save to browser"}</span>
-                </button>
-              ) : null}
               <button
                 type="button"
                 onClick={() => setFolderDialog({ mode: "new", parentId: browseAll ? null : folderId })}
@@ -1426,21 +1389,6 @@ export function PresetsWorkspace({
                 </button>
               </div>
 
-              {cloudUser ? (
-                <button
-                  type="button"
-                  disabled={savingPresetsToLocal || (!presets.length && !folders.length)}
-                  onClick={() => {
-                    setMobileDockOpen(false);
-                    void transferPresetsToLocal();
-                  }}
-                  className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#0a84ff]/35 bg-[#0a84ff]/12 px-3 text-[13px] font-semibold text-[#e5f0ff] active:bg-[#0a84ff]/20 disabled:opacity-45"
-                >
-                  <Download className="size-4 text-[#409cff]" />
-                  <span>{savingPresetsToLocal ? "Saving to browser…" : "Save all presets to browser"}</span>
-                </button>
-              ) : null}
-
               {/* Row 2: Full-width Search */}
               <div className="relative">
                 <Search
@@ -1591,11 +1539,6 @@ export function PresetsWorkspace({
       {mobileOptionsOpen ? (
         <MobileBottomSheet title="View & Options" onClose={() => setMobileOptionsOpen(false)}>
           <div className="space-y-5 px-4 pt-2 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-            {/* Cloud Sync Section */}
-            <div className="rounded-2xl border border-white/[0.08] bg-[#1a1a1c] p-2">
-              <CloudAccountMenuSection onActionDone={() => setMobileOptionsOpen(false)} />
-            </div>
-
             {/* Sort Section */}
             <div>
               <p className="mb-2 px-1 text-[11px] font-medium tracking-wide text-[#8e8e93]">Sort by</p>
