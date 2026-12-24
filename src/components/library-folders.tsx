@@ -394,7 +394,8 @@ export function LibraryFoldersView({
         </div>
       ) : null}
 
-      <div className={grid ? "board is-grid mt-0!" : "mt-0"}>
+      {!activeFolder || childFolders.length > 0 ? (
+        <div className={grid ? "board is-grid mt-0!" : "mt-0"}>
         {/* Root Create Folder button — matches exact appearance of New card button */}
         {!activeFolder ? (
           <button
@@ -565,24 +566,40 @@ export function LibraryFoldersView({
           );
         })}
 
-        {/* Cards placed inside the open folder */}
-        {folderCards.map((item) => {
-          const isSelected = selected.includes(item.id);
-          return (
-            <button
-              key={item.id}
-              type="button"
-              data-card-id={item.id}
-              onClick={() => (selectMode ? toggleSelected(item.id) : setScreen({ name: "card", id: item.id }))}
-              {...depthHandlers}
-              className={`row card-depth relative w-full${isSelected ? " bg-surface ring-2 ring-inset ring-[#0a84ff]/80" : ""}${selectMode && !grid ? " is-select-list" : ""}`}
-            >
-              {renderThumb(item)}
-              {selectMode ? <SelectCheckbox checked={isSelected} grid={grid} /> : null}
-            </button>
-          );
-        })}
-      </div>
+        </div>
+      ) : null}
+
+      {childFolders.length > 0 && folderCards.length > 0 ? (
+        <div role="separator" aria-label="Cards" className="my-5 flex items-center gap-3">
+          <span className="h-px flex-1 bg-white/[0.12]" />
+          <span className="text-[10.5px] font-semibold tracking-[0.08em] text-[#8e8e93] uppercase">
+            Cards
+          </span>
+          <span className="h-px flex-1 bg-white/[0.12]" />
+        </div>
+      ) : null}
+
+      {/* Cards placed inside the open folder */}
+      {folderCards.length > 0 ? (
+        <div className={grid ? "board is-grid mt-0!" : "mt-0"}>
+          {folderCards.map((item) => {
+            const isSelected = selected.includes(item.id);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                data-card-id={item.id}
+                onClick={() => (selectMode ? toggleSelected(item.id) : setScreen({ name: "card", id: item.id }))}
+                {...depthHandlers}
+                className={`row card-depth relative w-full${isSelected ? " bg-surface ring-2 ring-inset ring-[#0a84ff]/80" : ""}${selectMode && !grid ? " is-select-list" : ""}`}
+              >
+                {renderThumb(item)}
+                {selectMode ? <SelectCheckbox checked={isSelected} grid={grid} /> : null}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
 
       {/* Empty state inside an opened folder */}
       {activeFolder && childFolders.length === 0 && folderCards.length === 0 ? (
