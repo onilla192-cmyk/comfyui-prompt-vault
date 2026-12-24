@@ -1,7 +1,178 @@
 import { useEffect, useState } from "react";
-import { LIBRARY_FOLDERS_KEY } from "./types";
+import { LIBRARY_FOLDERS_KEY, type LibraryFolder, type SystemFolderKind } from "./types";
 
 export const LIBRARY_FOLDERS_UPDATED_EVENT = "library-folders-updated";
+
+export const SYSTEM_TRANSFER_FOLDER_ID = "sys-drive-transfer";
+export const SYSTEM_TRANSFERRED_FOLDER_ID = "sys-transferred-to-drive";
+
+export const SYSTEM_TRANSFER_FOLDER_NAME = "Transfer to Drive";
+export const SYSTEM_TRANSFERRED_FOLDER_NAME = "Transferred to Drive";
+
+export function getSystemFolderKind(
+  folder: Pick<LibraryFolder, "id" | "system"> | null | undefined,
+): SystemFolderKind | null {
+  if (!folder) return null;
+  if (folder.system === "drive-transfer" || folder.id === SYSTEM_TRANSFER_FOLDER_ID) {
+    return "drive-transfer";
+  }
+  if (folder.system === "transferred-to-drive" || folder.id === SYSTEM_TRANSFERRED_FOLDER_ID) {
+    return "transferred-to-drive";
+  }
+  return null;
+}
+
+export function isSystemLibraryFolder(
+  folder: Pick<LibraryFolder, "id" | "system"> | null | undefined,
+): boolean {
+  return getSystemFolderKind(folder) !== null;
+}
+
+function buildSystemFolder(kind: SystemFolderKind, cardIds: string[] = [], createdAt = 0): LibraryFolder {
+  if (kind === "drive-transfer") {
+    return {
+      id: SYSTEM_TRANSFER_FOLDER_ID,
+      name: SYSTEM_TRANSFER_FOLDER_NAME,
+      parentId: null,
+      cardIds,
+      system: "drive-transfer",
+      createdAt,
+    };
+  }
+  return {
+    id: SYSTEM_TRANSFERRED_FOLDER_ID,
+    name: SYSTEM_TRANSFERRED_FOLDER_NAME,
+    parentId: null,
+    cardIds,
+    system: "transferred-to-drive",
+    createdAt: createdAt || 1,
+  };
+}
+
+export function normalizeLibraryFoldersList(
+  parsed: unknown,
+  options?: { ensureSystem?: boolean; generateId?: () => string },
+): LibraryFolder[] {
+  const generateId = options?.generateId ?? (() => "");
+  const items = Array.isArray(parsed) ? parsed : [];
+  const userFolders: LibraryFolder[] = [];
+  const transferCardIds = new Set<string>();
+  const transferredCardIds = new Set<string>();
+  let transferCreatedAt = 0;
+  let transferredCreatedAt = 1;
+
+  for (const entry of items) {
+    if (!entry || typeof entry !== "object") continue;
+    const record = entry as Record<string, unknown>;
+    const rawId = typeof record.id === "string" && record.id ? record.id : generateId();
+    if (!rawId) continue;
+    const cardIds = Array.isArray(record.cardIds)
+      ? Array.from(new Set(record.cardIds.filter((id): id is string => typeof id === "string" && Boolean(id))))
+      : [];
+    const createdAt = typeof record.createdAt === "number" ? record.createdAt : Date.now();
+    const systemKind = getSystemFolderKind({
+      id: rawId,
+      system:
+        record.system === "drive-transfer" || record.system === "transferred-to-drive"
+          ? record.system
+          : undefined,
+    });
+
+    if (systemKind === "drive-transfer") {
+      for (const id of cardIds) transferCardIds.add(id);
+      if (createdAt < transferCreatedAt || transferCreatedAt === 0) transferCreatedAt = createdAt;
+      continue;
+    }
+    if (systemKind === "transferred-to-drive") {
+      for (const id of cardIds) transferredCardIds.add(id);
+      if (createdAt < transferredCreatedAt || transferredCreatedAt === 1) transferredCreatedAt = createdAt;
+      continue;
+    }
+
+    userFolders.push({
+      id: rawId,
+      name: typeof record.name === "string" && record.name.trim() ? record.name.trim() : "Untitled folder",
+      parentId: typeof record.parentId === "string" && record.parentId ? record.parentId : null,
+      cardIds,
+      ...(typeof record.thumbnailKey === "string" && record.thumbnailKey
+        ? { thumbnailKey: record.thumbnailKey }
+        : {}),
+      createdAt,
+    });
+  }
+
+  if (options?.ensureSystem === false) {
+    const out: LibraryFolder[] = [];
+    if (items.some((e) => e && typeof e === "object" && getSystemFolderKind(e as { id: string; system?: SystemFolderKind }) === "drive-transfer")) {
+      out.push(buildSystemFolder("drive-transfer", Array.from(transferCardIds), transferCreatedAt));
+    }
+    if (items.some((e) => e && typeof e === "object" && getSystemFolderKind(e as { id: string; system?: SystemFolderKind }) === "transferred-to-drive")) {
+      out.push(buildSystemFolder("transferred-to-drive", Array.from(transferredCardIds), transferredCreatedAt));
+    }
+    return [...out, ...userFolders];
+  }
+
+  return [
+    buildSystemFolder("drive-transfer", Array.from(transferCardIds), transferCreatedAt),
+    buildSystemFolder("transferred-to-drive", Array.from(transferredCardIds), transferredCreatedAt),
+    ...userFolders,
+  ];
+}
+
+export function readLibraryFoldersWithSystem(): LibraryFolder[] {
+  if (typeof window === "undefined") {
+    return [buildSystemFolder("drive-transfer"), buildSystemFolder("transferred-to-drive")];
+  }
+  try {
+    const raw = localStorage.getItem(LIBRARY_FOLDERS_KEY);
+    if (!raw) {
+      return [buildSystemFolder("drive-transfer"), buildSystemFolder("transferred-to-drive")];
+    }
+    return normalizeLibraryFoldersList(JSON.parse(raw) as unknown, { ensureSystem: true });
+  } catch {
+    return [buildSystemFolder("drive-transfer"), buildSystemFolder("transferred-to-drive")];
+  }
+}
+
+export function migrateCardsFromTransferToTransferred(cardIds: string[]): number {
+  if (typeof window === "undefined" || cardIds.length === 0) return 0;
+  try {
+    const moveIds = Array.from(new Set(cardIds.filter((id) => typeof id === "string" && Boolean(id))));
+    if (moveIds.length === 0) return 0;
+    const moveSet = new Set(moveIds);
+    const current = readLibraryFoldersWithSystem();
+    let movedCount = 0;
+
+    const next = current.map((folder) => {
+      const kind = getSystemFolderKind(folder);
+      if (kind === "drive-transfer") {
+        const remaining = folder.cardIds.filter((id) => {
+          if (moveSet.has(id)) {
+            movedCount += 1;
+            return false;
+          }
+          return true;
+        });
+        return { ...folder, cardIds: remaining };
+      }
+      if (kind === "transferred-to-drive") {
+        return {
+          ...folder,
+          cardIds: Array.from(new Set([...folder.cardIds, ...moveIds])),
+        };
+      }
+      return folder;
+    });
+
+    if (movedCount > 0) {
+      localStorage.setItem(LIBRARY_FOLDERS_KEY, JSON.stringify(next));
+      window.dispatchEvent(new CustomEvent(LIBRARY_FOLDERS_UPDATED_EVENT, { detail: {} }));
+    }
+    return movedCount;
+  } catch {
+    return 0;
+  }
+}
 
 export function readLibraryFolderCardIds(): Set<string> {
   const ids = new Set<string>();

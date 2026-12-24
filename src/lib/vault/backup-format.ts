@@ -1,3 +1,4 @@
+import { normalizeLibraryFoldersList } from "./library-folder-refs";
 import { normalizeLoras } from "./lora-models";
 import {
   type Dataset,
@@ -116,21 +117,7 @@ export function normalizeVaultExportPayload(value: unknown): VaultExportPayload 
     : [];
 
   const libraryFolders: LibraryFolder[] = Array.isArray(raw.libraryFolders)
-    ? raw.libraryFolders
-        .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object"))
-        .map((entry) => ({
-          id: typeof entry.id === "string" && entry.id ? entry.id : "",
-          name: typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : "Untitled folder",
-          parentId: typeof entry.parentId === "string" && entry.parentId ? entry.parentId : null,
-          cardIds: Array.isArray(entry.cardIds)
-            ? Array.from(new Set(entry.cardIds.filter((id): id is string => typeof id === "string" && Boolean(id))))
-            : [],
-          ...(typeof entry.thumbnailKey === "string" && entry.thumbnailKey
-            ? { thumbnailKey: entry.thumbnailKey }
-            : {}),
-          createdAt: typeof entry.createdAt === "number" ? entry.createdAt : Date.now(),
-        }))
-        .filter((folder) => Boolean(folder.id))
+    ? normalizeLibraryFoldersList(raw.libraryFolders, { ensureSystem: false })
     : [];
 
   const presets: Preset[] = Array.isArray(raw.presets)

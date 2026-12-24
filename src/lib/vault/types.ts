@@ -74,12 +74,15 @@ export type Screen =
   | { name: "card"; id: string }
   | { name: "preset"; id: string };
 
+export type SystemFolderKind = "drive-transfer" | "transferred-to-drive";
+
 export type LibraryFolder = {
   id: string;
   name: string;
   parentId: string | null;
   cardIds: string[];
   thumbnailKey?: string;
+  system?: SystemFolderKind;
   createdAt: number;
 };
 

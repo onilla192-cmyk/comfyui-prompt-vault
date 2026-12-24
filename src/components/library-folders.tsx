@@ -2,19 +2,30 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import { createPortal } from "react-dom";
 import {
   Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Folder as FolderIcon,
   FolderPlus,
   ImagePlus,
+  Lock,
   MoreHorizontal,
   Pencil,
   Plus,
   Search,
   Trash2,
+  UploadCloud,
   X,
 } from "lucide-react";
 import { deleteBlobs, newId, putBlob } from "@/lib/vault/db";
+import {
+  LIBRARY_FOLDERS_UPDATED_EVENT,
+  SYSTEM_TRANSFER_FOLDER_ID,
+  SYSTEM_TRANSFERRED_FOLDER_ID,
+  getSystemFolderKind,
+  isSystemLibraryFolder,
+  readLibraryFoldersWithSystem,
+} from "@/lib/vault/library-folder-refs";
 import { useCulledBlobUrl, useMediaInView } from "@/lib/vault/media-culling";
 import { allCards, useVault } from "@/lib/vault/store";
 import { cardDepthHandlers } from "@/lib/vault/use-card-depth";
@@ -38,34 +49,15 @@ if (typeof window !== "undefined") {
 }
 
 function readLibraryFolders(): LibraryFolder[] {
-  try {
-    const raw = localStorage.getItem(LIBRARY_FOLDERS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object"))
-      .map((entry) => ({
-        id: typeof entry.id === "string" && entry.id ? entry.id : newId("lfolder"),
-        name: typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : "Untitled folder",
-        parentId: typeof entry.parentId === "string" && entry.parentId ? entry.parentId : null,
-        cardIds: Array.isArray(entry.cardIds)
-          ? Array.from(new Set(entry.cardIds.filter((id): id is string => typeof id === "string")))
-          : [],
-        ...(typeof entry.thumbnailKey === "string" && entry.thumbnailKey
-          ? { thumbnailKey: entry.thumbnailKey }
-          : {}),
-        createdAt: typeof entry.createdAt === "number" ? entry.createdAt : Date.now(),
-      }));
-  } catch {
-    return [];
-  }
+  return readLibraryFoldersWithSystem();
 }
 
 function writeLibraryFolders(folders: LibraryFolder[], source?: "self"): void {
   try {
     localStorage.setItem(LIBRARY_FOLDERS_KEY, JSON.stringify(folders));
-    window.dispatchEvent(new CustomEvent("library-folders-updated", { detail: source ? { source } : {} }));
+    window.dispatchEvent(
+      new CustomEvent(LIBRARY_FOLDERS_UPDATED_EVENT, { detail: source ? { source } : {} }),
+    );
   } catch {
     // Ignore storage quota errors safely without deleting existing data.
   }
@@ -202,9 +194,20 @@ export function LibraryFoldersView({
   );
   const breadcrumb = useMemo(() => buildBreadcrumb(folders, currentFolderId), [folders, currentFolderId]);
 
+  const activeSystemKind = getSystemFolderKind(activeFolder);
+
+  const systemFolders = useMemo(() => {
+    const transfer = folders.find((folder) => folder.id === SYSTEM_TRANSFER_FOLDER_ID);
+    const transferred = folders.find((folder) => folder.id === SYSTEM_TRANSFERRED_FOLDER_ID);
+    return [transfer, transferred].filter((folder): folder is LibraryFolder => Boolean(folder));
+  }, [folders]);
+
   const childFolders = useMemo(() => {
     return folders
-      .filter((folder) => folder.parentId === (activeFolder?.id ?? null))
+      .filter(
+        (folder) =>
+          !isSystemLibraryFolder(folder) && folder.parentId === (activeFolder?.id ?? null),
+      )
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
   }, [folders, activeFolder?.id]);
 
@@ -241,6 +244,7 @@ export function LibraryFoldersView({
   }
 
   function createFolder(name: string) {
+    if (activeSystemKind) return;
     const trimmed = name.trim();
     if (!trimmed) return;
     const folder: LibraryFolder = {
@@ -256,6 +260,8 @@ export function LibraryFoldersView({
   }
 
   function renameFolder(folderId: string, name: string) {
+    const target = folders.find((entry) => entry.id === folderId);
+    if (!target || isSystemLibraryFolder(target)) return;
     const trimmed = name.trim();
     if (!trimmed) return;
     commitFolders(folders.map((folder) => (folder.id === folderId ? { ...folder, name: trimmed } : folder)));
@@ -264,11 +270,12 @@ export function LibraryFoldersView({
   }
 
   function deleteFolder(folder: LibraryFolder) {
+    if (isSystemLibraryFolder(folder)) return;
     const removeIds = collectDescendantIds(folders, folder.id);
     const thumbKeysToDelete = folders
       .filter((entry) => removeIds.has(entry.id) && entry.thumbnailKey)
       .map((entry) => entry.thumbnailKey!);
-    const next = folders.filter((entry) => !removeIds.has(entry.id));
+    const next = folders.filter((entry) => isSystemLibraryFolder(entry) || !removeIds.has(entry.id));
     commitFolders(next);
     if (thumbKeysToDelete.length > 0) {
       void deleteBlobs(thumbKeysToDelete).catch(() => {});
@@ -281,6 +288,8 @@ export function LibraryFoldersView({
   }
 
   function triggerThumbnailUpload(folderId: string) {
+    const target = folders.find((entry) => entry.id === folderId);
+    if (!target || isSystemLibraryFolder(target)) return;
     thumbTargetFolderIdRef.current = folderId;
     const input = thumbInputRef.current;
     if (input) {
@@ -299,7 +308,7 @@ export function LibraryFoldersView({
       return;
     }
     const targetFolder = folders.find((entry) => entry.id === targetId);
-    if (!targetFolder) return;
+    if (!targetFolder || isSystemLibraryFolder(targetFolder)) return;
     const nextKey = `library-folder-thumb-${newId("ft")}`;
     try {
       await putBlob(nextKey, file);
@@ -317,6 +326,7 @@ export function LibraryFoldersView({
   }
 
   function removeFolderThumbnail(folder: LibraryFolder) {
+    if (isSystemLibraryFolder(folder)) return;
     const oldKey = folder.thumbnailKey;
     commitFolders(
       folders.map((entry) => {
@@ -394,31 +404,143 @@ export function LibraryFoldersView({
         </div>
       ) : null}
 
-      {!activeFolder || childFolders.length > 0 ? (
-        <div className={grid ? "board is-grid mt-0!" : "mt-0"}>
-        {/* Root Create Folder button — matches exact appearance of New card button */}
-        {!activeFolder ? (
-          <button
-            type="button"
-            onClick={() => setCreateOpen(true)}
-            {...newFolderDepth}
-            className={
-              grid
-                ? "card-depth flex h-[180px] w-full flex-col items-center justify-center gap-2.5 self-start rounded-2xl border border-line bg-surface p-5 text-center transition-colors hover:border-white/25 hover:bg-[#343438]"
-                : "card-depth mb-3 flex w-full max-w-sm items-center gap-3.5 rounded-2xl border border-line bg-surface px-4 py-3.5 text-left transition-colors hover:border-white/25 hover:bg-[#343438]"
-            }
-          >
-            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/[0.06] text-muted">
-              <FolderPlus className="size-5" />
-            </span>
-            <span className="min-w-0">
-              <strong className="block text-sm font-semibold text-fg">New folder</strong>
-              <p className="mt-0.5 text-xs text-muted">Organize cards into folders.</p>
-            </span>
-          </button>
-        ) : null}
+      {/* System folder helper banner when viewing Transfer to Drive or Transferred to Drive */}
+      {activeSystemKind === "drive-transfer" ? (
+        <div className="mb-4 flex items-center gap-2 rounded-xl border border-[#0a84ff]/30 bg-[#0a84ff]/10 px-3 py-2 text-xs text-[#9ecbff]">
+          <UploadCloud className="size-3.5 shrink-0 text-[#409cff]" />
+          <span>Cards here automatically move to Transferred to Drive after a Google Drive backup.</span>
+        </div>
+      ) : activeSystemKind === "transferred-to-drive" ? (
+        <div className="mb-4 flex items-center gap-2 rounded-xl border border-[#30d158]/25 bg-[#30d158]/10 px-3 py-2 text-xs text-[#98e6ad]">
+          <CheckCircle2 className="size-3.5 shrink-0 text-[#30d158]" />
+          <span>Transferred cards stay here until you move them out to another folder using Select.</span>
+        </div>
+      ) : null}
 
-        {/* Subfolders */}
+      {/* Root System Section: New folder + immutable system folders */}
+      {!activeFolder ? (
+        <>
+          <div className={grid ? "board is-grid mt-0!" : "mt-0"}>
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              {...newFolderDepth}
+              className={
+                grid
+                  ? "card-depth flex h-[180px] w-full flex-col items-center justify-center gap-2.5 self-start rounded-2xl border border-line bg-surface p-5 text-center transition-colors hover:border-white/25 hover:bg-[#343438]"
+                  : "card-depth mb-2 flex w-full max-w-sm items-center gap-3.5 rounded-2xl border border-line bg-surface px-4 py-3.5 text-left transition-colors hover:border-white/25 hover:bg-[#343438]"
+              }
+            >
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/[0.06] text-muted">
+                <FolderPlus className="size-5" />
+              </span>
+              <span className="min-w-0">
+                <strong className="block text-sm font-semibold text-fg">New folder</strong>
+                <p className="mt-0.5 text-xs text-muted">Organize cards into folders.</p>
+              </span>
+            </button>
+
+            {systemFolders.map((folder) => {
+              const kind = getSystemFolderKind(folder);
+              const isTransferred = kind === "transferred-to-drive";
+              const validCardCount = folder.cardIds.reduce(
+                (sum, id) => sum + (cardsById.has(id) ? 1 : 0),
+                0,
+              );
+              const isGreyedOut = isTransferred && validCardCount === 0;
+              const metaText =
+                validCardCount > 0
+                  ? `${validCardCount} card${validCardCount === 1 ? "" : "s"}`
+                  : "Empty";
+
+              return (
+                <div
+                  key={folder.id}
+                  className={`folder-tile group relative ${
+                    grid
+                      ? `folder-tile-is-grid flex h-[180px] flex-col self-start rounded-2xl border transition-colors ${
+                          isGreyedOut
+                            ? "border-white/[0.06] bg-[#1b1b1d] opacity-45 grayscale hover:border-white/[0.12] hover:opacity-60"
+                            : isTransferred
+                              ? "border-[#30d158]/30 bg-[#1c241f] hover:border-[#30d158]/50"
+                              : "border-[#0a84ff]/30 bg-[#1c222b] hover:border-[#0a84ff]/50"
+                        }`
+                      : `folder-tile-is-list border-b border-white/[0.1] ${
+                          isGreyedOut ? "opacity-45 grayscale hover:opacity-60" : ""
+                        }`
+                  }`}
+                >
+                  <span aria-hidden="true" className="folder-tile-tab" />
+                  <span
+                    aria-hidden="true"
+                    title="System folder"
+                    className={`pointer-events-none absolute z-10 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[9.5px] font-semibold tracking-wider uppercase ${
+                      grid ? "top-2.5 right-2.5" : "top-1/2 right-2 -translate-y-1/2"
+                    } ${
+                      isGreyedOut
+                        ? "border-white/[0.1] bg-white/[0.04] text-[#8e8e93]"
+                        : isTransferred
+                          ? "border-[#30d158]/30 bg-[#30d158]/12 text-[#7ae594]"
+                          : "border-[#0a84ff]/30 bg-[#0a84ff]/12 text-[#70b8ff]"
+                    }`}
+                  >
+                    <Lock className="size-2.5 shrink-0" />
+                    <span>System</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCurrentFolderId(folder.id)}
+                    {...depthHandlers}
+                    className={
+                      grid
+                        ? "folder-tile-btn card-depth flex h-full w-full flex-col items-center justify-center gap-2.5 rounded-2xl p-5 text-center"
+                        : "folder-tile-btn card-depth flex w-full items-center gap-3.5 py-3 pr-20 text-left transition-colors hover:bg-white/[0.03]"
+                    }
+                  >
+                    <span
+                      className={`folder-tile-icon grid shrink-0 place-items-center overflow-hidden rounded-xl ${
+                        grid ? "size-12" : "size-10"
+                      } ${
+                        isGreyedOut
+                          ? "bg-white/[0.08] text-[#8e8e93]"
+                          : isTransferred
+                            ? "bg-[#30d158]/18 text-[#5ce07f]"
+                            : "bg-[#0a84ff]/18 text-[#409cff]"
+                      }`}
+                    >
+                      {isTransferred ? (
+                        <CheckCircle2 className={grid ? "size-6" : "size-5"} />
+                      ) : (
+                        <UploadCloud className={grid ? "size-6" : "size-5"} />
+                      )}
+                    </span>
+                    <span className={grid ? "folder-tile-body w-full min-w-0" : "folder-tile-body min-w-0"}>
+                      <strong className="folder-tile-title block truncate text-sm font-semibold text-[#f5f5f7]">
+                        {folder.name}
+                      </strong>
+                      <span className="folder-tile-meta mt-0.5 block truncate text-xs tabular-nums text-[#8e8e93]">
+                        {metaText}
+                      </span>
+                    </span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          <div role="separator" aria-label="Folders" className="my-5 flex items-center gap-3">
+            <span className="h-px flex-1 bg-white/[0.12]" />
+            <span className="text-[10.5px] font-semibold tracking-[0.08em] text-[#8e8e93] uppercase">
+              Folders
+            </span>
+            <span className="h-px flex-1 bg-white/[0.12]" />
+          </div>
+        </>
+      ) : null}
+
+      {childFolders.length > 0 ? (
+        <div className={grid ? "board is-grid mt-0!" : "mt-0"}>
+        {/* Subfolders / user-created folders */}
         {childFolders.map((folder) => {
           const validCardCount = folder.cardIds.reduce((sum, id) => sum + (cardsById.has(id) ? 1 : 0), 0);
           const subCount = subfolderCountByParent.get(folder.id) ?? 0;
@@ -604,15 +726,29 @@ export function LibraryFoldersView({
       {/* Empty state inside an opened folder */}
       {activeFolder && childFolders.length === 0 && folderCards.length === 0 ? (
         <div className="py-14 text-center">
-          <p className="text-sm font-medium text-[#d1d1d6]">This folder is empty</p>
+          <p className="text-sm font-medium text-[#d1d1d6]">
+            {activeSystemKind === "transferred-to-drive"
+              ? "No transferred cards yet"
+              : activeSystemKind === "drive-transfer"
+                ? "No cards queued for transfer"
+                : "This folder is empty"}
+          </p>
           <p className="mt-1 text-xs text-[#8e8e93]">
-            Use the bar below to create a card, add a subfolder, or add existing cards.
+            {activeSystemKind === "transferred-to-drive"
+              ? "Cards exported to Google Drive from Transfer to Drive will appear here."
+              : activeSystemKind === "drive-transfer"
+                ? "Use the bar below to add cards, then back up to Google Drive while inside this folder."
+                : "Use the bar below to create a card, add a subfolder, or add existing cards."}
           </p>
         </div>
       ) : null}
 
       {/* Unified Floating Action Pill above the footer when inside a folder */}
-      {activeFolder && !selectMode && !drawerOpen && typeof document !== "undefined"
+      {activeFolder &&
+      activeSystemKind !== "transferred-to-drive" &&
+      !selectMode &&
+      !drawerOpen &&
+      typeof document !== "undefined"
         ? createPortal(
             <div
               role="toolbar"
@@ -627,14 +763,16 @@ export function LibraryFoldersView({
                 <ImagePlus className="size-3.5 shrink-0 text-[#409cff]" />
                 <span>New card</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setCreateOpen(true)}
-                className="inline-flex h-9 items-center gap-1.5 px-3 text-[11.5px] font-semibold whitespace-nowrap text-[#f5f5f7] transition-colors hover:bg-white/[0.08] active:bg-white/[0.12] sm:px-3.5 sm:text-xs"
-              >
-                <FolderPlus className="size-3.5 shrink-0 text-[#409cff]" />
-                <span>New folder</span>
-              </button>
+              {!activeSystemKind ? (
+                <button
+                  type="button"
+                  onClick={() => setCreateOpen(true)}
+                  className="inline-flex h-9 items-center gap-1.5 px-3 text-[11.5px] font-semibold whitespace-nowrap text-[#f5f5f7] transition-colors hover:bg-white/[0.08] active:bg-white/[0.12] sm:px-3.5 sm:text-xs"
+                >
+                  <FolderPlus className="size-3.5 shrink-0 text-[#409cff]" />
+                  <span>New folder</span>
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={() => setAddCardsOpen(true)}

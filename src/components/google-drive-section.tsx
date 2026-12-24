@@ -43,6 +43,12 @@ import {
   uploadDriveBackup,
   type DriveBackupFile,
 } from "@/lib/vault/google-drive";
+import {
+  LIBRARY_FOLDERS_UPDATED_EVENT,
+  SYSTEM_TRANSFER_FOLDER_ID,
+  SYSTEM_TRANSFERRED_FOLDER_NAME,
+  migrateCardsFromTransferToTransferred,
+} from "@/lib/vault/library-folder-refs";
 import { allCards, useVault } from "@/lib/vault/store";
 import type { Folder, Preset } from "@/lib/vault/types";
 
@@ -226,7 +232,22 @@ export function GoogleDriveBackupDialog({
   const [dbPresets, setDbPresets] = useState<Preset[] | null>(null);
   const [dbPresetFolders, setDbPresetFolders] = useState<Folder[] | null>(null);
 
-  const libraryFolders = useMemo(() => readLibraryFoldersSafe(), []);
+  const [libraryFolders, setLibraryFolders] = useState(() => readLibraryFoldersSafe());
+
+  useEffect(() => {
+    const sync = () => setLibraryFolders(readLibraryFoldersSafe());
+    window.addEventListener(LIBRARY_FOLDERS_UPDATED_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(LIBRARY_FOLDERS_UPDATED_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+
+  const isActiveTransferExport =
+    modeChoice === "current" &&
+    activeMode === "blank" &&
+    activeFolderId === SYSTEM_TRANSFER_FOLDER_ID;
 
   const needsFullPresetsMeta =
     modeChoice === "full" || (modeChoice === "custom" && customSelection.presets);
@@ -370,7 +391,17 @@ export function GoogleDriveBackupDialog({
       const uploaded = await uploadDriveBackup(token, payload, plan.filename, { description });
       setFiles((prev) => [uploaded, ...prev.filter((item) => item.id !== uploaded.id)]);
       const sizeText = totalBlobBytes > 0 ? ` (${formatExportBytes(totalBlobBytes)} media)` : "";
-      toast(`Backed up "${plan.label}" to Google Drive${sizeText}.`);
+      if (isActiveTransferExport && plan.cards.length > 0) {
+        const moved = migrateCardsFromTransferToTransferred(plan.cards.map((card) => card.id));
+        setLibraryFolders(readLibraryFoldersSafe());
+        toast(
+          moved > 0
+            ? `Backed up & moved ${moved} card${moved === 1 ? "" : "s"} to "${SYSTEM_TRANSFERRED_FOLDER_NAME}"${sizeText}.`
+            : `Backed up "${plan.label}" to Google Drive${sizeText}.`,
+        );
+      } else {
+        toast(`Backed up "${plan.label}" to Google Drive${sizeText}.`);
+      }
       setTab("restore");
     } catch (reason) {
       if (reason instanceof DriveAuthError) {
@@ -406,7 +437,17 @@ export function GoogleDriveBackupDialog({
           (a, b) => new Date(b.modifiedTime).getTime() - new Date(a.modifiedTime).getTime(),
         ),
       );
-      toast(`Updated "${updated.name}" with ${plan.label}.`);
+      if (isActiveTransferExport && plan.cards.length > 0) {
+        const moved = migrateCardsFromTransferToTransferred(plan.cards.map((card) => card.id));
+        setLibraryFolders(readLibraryFoldersSafe());
+        toast(
+          moved > 0
+            ? `Updated "${updated.name}" & moved ${moved} card${moved === 1 ? "" : "s"} to "${SYSTEM_TRANSFERRED_FOLDER_NAME}".`
+            : `Updated "${updated.name}" with ${plan.label}.`,
+        );
+      } else {
+        toast(`Updated "${updated.name}" with ${plan.label}.`);
+      }
     } catch (reason) {
       if (reason instanceof DriveAuthError) {
         clearCachedDriveAccessToken();
@@ -699,6 +740,17 @@ export function GoogleDriveBackupDialog({
                 </div>
               </div>
 
+              {isActiveTransferExport && plan.cards.length > 0 ? (
+                <div className="rounded-xl border border-[#30d158]/35 bg-[#30d158]/10 px-3.5 py-2.5 text-xs leading-relaxed text-[#a6f4b8]">
+                  After uploading to Google Drive, {plan.cards.length} card
+                  {plan.cards.length === 1 ? "" : "s"} will automatically move to{" "}
+                  <strong className="font-semibold text-[#e6ffec]">
+                    {SYSTEM_TRANSFERRED_FOLDER_NAME}
+                  </strong>
+                  .
+                </div>
+              ) : null}
+
               {/* Included Preview */}
               {previewFolders.length > 0 ? (
                 <div>
@@ -882,7 +934,13 @@ export function GoogleDriveBackupDialog({
               className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl border border-[#0a84ff] bg-[#0a84ff] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#2994ff] disabled:opacity-45"
             >
               <Upload className="size-4" />
-              <span>{busyId === "__new__" ? busyLabel || "Uploading…" : "Back up to Drive"}</span>
+              <span>
+                {busyId === "__new__"
+                  ? busyLabel || "Uploading…"
+                  : isActiveTransferExport && plan.cards.length > 0
+                    ? "Back up & Transfer"
+                    : "Back up to Drive"}
+              </span>
             </button>
           </div>
         ) : null}

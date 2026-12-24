@@ -13,6 +13,7 @@ import {
   type VaultItem,
 } from "@/lib/vault/types";
 import type { VaultExportBlobEntry, VaultExportPayload } from "./backup-format";
+import { normalizeLibraryFoldersList } from "./library-folder-refs";
 
 export type ExportActiveMode = "vault" | "favorites" | "blank";
 
@@ -52,26 +53,10 @@ export type ExportPlan = {
 export function readLibraryFoldersSafe(): LibraryFolder[] {
   try {
     const raw = localStorage.getItem(LIBRARY_FOLDERS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object"))
-      .map((entry) => ({
-        id: typeof entry.id === "string" && entry.id ? entry.id : "",
-        name: typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : "Untitled folder",
-        parentId: typeof entry.parentId === "string" && entry.parentId ? entry.parentId : null,
-        cardIds: Array.isArray(entry.cardIds)
-          ? Array.from(new Set(entry.cardIds.filter((id): id is string => typeof id === "string")))
-          : [],
-        ...(typeof entry.thumbnailKey === "string" && entry.thumbnailKey
-          ? { thumbnailKey: entry.thumbnailKey }
-          : {}),
-        createdAt: typeof entry.createdAt === "number" ? entry.createdAt : Date.now(),
-      }))
-      .filter((folder) => Boolean(folder.id));
+    if (!raw) return normalizeLibraryFoldersList([], { ensureSystem: true });
+    return normalizeLibraryFoldersList(JSON.parse(raw) as unknown, { ensureSystem: true });
   } catch {
-    return [];
+    return normalizeLibraryFoldersList([], { ensureSystem: true });
   }
 }
 

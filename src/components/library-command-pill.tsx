@@ -9,41 +9,25 @@ import {
   SlidersHorizontal,
   Star,
   Trash2,
+  UploadCloud,
   X,
 } from "lucide-react";
+import {
+  LIBRARY_FOLDERS_UPDATED_EVENT,
+  SYSTEM_TRANSFER_FOLDER_ID,
+  getSystemFolderKind,
+  isSystemLibraryFolder,
+  readLibraryFoldersWithSystem,
+} from "@/lib/vault/library-folder-refs";
 import { allCards, useVault } from "@/lib/vault/store";
 import { LIBRARY_FOLDERS_KEY, type LibraryFolder } from "@/lib/vault/types";
 
-function readFoldersSafe(): LibraryFolder[] {
-  try {
-    const raw = localStorage.getItem(LIBRARY_FOLDERS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object"))
-      .map((entry) => ({
-        id: typeof entry.id === "string" && entry.id ? entry.id : "",
-        name: typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : "Untitled folder",
-        parentId: typeof entry.parentId === "string" && entry.parentId ? entry.parentId : null,
-        cardIds: Array.isArray(entry.cardIds)
-          ? Array.from(new Set(entry.cardIds.filter((id): id is string => typeof id === "string")))
-          : [],
-        ...(typeof entry.thumbnailKey === "string" && entry.thumbnailKey
-          ? { thumbnailKey: entry.thumbnailKey }
-          : {}),
-        createdAt: typeof entry.createdAt === "number" ? entry.createdAt : Date.now(),
-      }))
-      .filter((folder) => Boolean(folder.id));
-  } catch {
-    return [];
-  }
-}
-
 function buildIndentedFolders(folders: LibraryFolder[]): Array<{ folder: LibraryFolder; depth: number }> {
+  const userFolders = folders.filter((folder) => !isSystemLibraryFolder(folder));
   const byParent = new Map<string | null, LibraryFolder[]>();
-  for (const folder of folders) {
-    const parentKey = folder.parentId && folders.some((f) => f.id === folder.parentId) ? folder.parentId : null;
+  for (const folder of userFolders) {
+    const parentKey =
+      folder.parentId && userFolders.some((f) => f.id === folder.parentId) ? folder.parentId : null;
     const list = byParent.get(parentKey) ?? [];
     list.push(folder);
     byParent.set(parentKey, list);
@@ -65,7 +49,7 @@ function buildIndentedFolders(folders: LibraryFolder[]): Array<{ folder: Library
 
 function moveCardsToLibraryFolder(cardIds: string[], targetFolderId: string | null): string | null {
   const idSet = new Set(cardIds);
-  const current = readFoldersSafe();
+  const current = readLibraryFoldersWithSystem();
   let targetName: string | null = null;
   const next = current.map((folder) => {
     const withoutMoved = folder.cardIds.filter((id) => !idSet.has(id));
@@ -76,7 +60,7 @@ function moveCardsToLibraryFolder(cardIds: string[], targetFolderId: string | nu
     return withoutMoved.length === folder.cardIds.length ? folder : { ...folder, cardIds: withoutMoved };
   });
   localStorage.setItem(LIBRARY_FOLDERS_KEY, JSON.stringify(next));
-  window.dispatchEvent(new CustomEvent("library-folders-updated", { detail: {} }));
+  window.dispatchEvent(new CustomEvent(LIBRARY_FOLDERS_UPDATED_EVENT, { detail: {} }));
   return targetName;
 }
 
@@ -184,7 +168,12 @@ function LibraryCommandModal({
   const count = selectedIds.length;
   const allFavorited = selectedCards.length > 0 && selectedCards.every((item) => Boolean(item.favorited));
   const someFavorited = selectedCards.some((item) => Boolean(item.favorited));
-  const folders = useMemo(() => buildIndentedFolders(readFoldersSafe()), []);
+  const allFolders = useMemo(() => readLibraryFoldersWithSystem(), []);
+  const transferFolder = useMemo(
+    () => allFolders.find((folder) => getSystemFolderKind(folder) === "drive-transfer") ?? null,
+    [allFolders],
+  );
+  const folders = useMemo(() => buildIndentedFolders(allFolders), [allFolders]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -329,9 +318,22 @@ function LibraryCommandModal({
               <Home className="size-4 shrink-0 text-[#98989f]" />
               <span className="truncate">Main Library (no folder)</span>
             </button>
+            {transferFolder ? (
+              <button
+                type="button"
+                onClick={() => handleMove(SYSTEM_TRANSFER_FOLDER_ID)}
+                className="flex min-h-[44px] w-full items-center gap-2.5 px-4 text-left text-[13px] font-medium text-[#70b8ff] transition-colors hover:bg-[#0a84ff]/10"
+              >
+                <UploadCloud className="size-4 shrink-0 text-[#409cff]" />
+                <span className="min-w-0 flex-1 truncate">{transferFolder.name}</span>
+                <span className="shrink-0 text-[10px] font-semibold tracking-wider text-[#70b8ff]/80 uppercase">
+                  System
+                </span>
+              </button>
+            ) : null}
             {folders.length === 0 ? (
               <p className="px-4 py-5 text-center text-xs text-[#8e8e93]">
-                No Library folders yet. Create one on Page 2.
+                No user folders yet. Create one on Page 2.
               </p>
             ) : (
               folders.map(({ folder, depth }) => (
