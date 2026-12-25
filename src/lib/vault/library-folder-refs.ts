@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { LIBRARY_FOLDERS_KEY, type LibraryFolder, type SystemFolderKind } from "./types";
 
 export const LIBRARY_FOLDERS_UPDATED_EVENT = "library-folders-updated";
+export const TRANSFER_HIGHLIGHTS_UPDATED_EVENT = "library-transfer-highlights-updated";
+export const TRANSFER_HIGHLIGHT_IDS_KEY = "prompt-vault-transfer-highlights-v1";
 
 export const SYSTEM_TRANSFER_FOLDER_ID = "sys-drive-transfer";
 export const SYSTEM_TRANSFERRED_FOLDER_ID = "sys-transferred-to-drive";
@@ -10,6 +12,67 @@ export const SYSTEM_RESTORED_FOLDER_ID = "sys-restored";
 export const SYSTEM_TRANSFER_FOLDER_NAME = "Transfer to Drive";
 export const SYSTEM_TRANSFERRED_FOLDER_NAME = "Transferred to Drive";
 export const SYSTEM_RESTORED_FOLDER_NAME = "Restored";
+
+export function readTransferHighlightIds(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(TRANSFER_HIGHLIGHT_IDS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return Array.from(new Set(parsed.filter((id): id is string => typeof id === "string" && Boolean(id))));
+  } catch {
+    return [];
+  }
+}
+
+export function setTransferHighlightIds(cardIds: string[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    const next = Array.from(
+      new Set(cardIds.filter((id): id is string => typeof id === "string" && Boolean(id))),
+    );
+    localStorage.setItem(TRANSFER_HIGHLIGHT_IDS_KEY, JSON.stringify(next));
+    window.dispatchEvent(new CustomEvent(TRANSFER_HIGHLIGHTS_UPDATED_EVENT));
+  } catch {
+    // Ignore storage quota errors safely.
+  }
+}
+
+export function pruneTransferHighlightIds(cardIdsToRemove: Set<string>): void {
+  if (typeof window === "undefined" || cardIdsToRemove.size === 0) return;
+  try {
+    const current = readTransferHighlightIds();
+    const filtered = current.filter((id) => !cardIdsToRemove.has(id));
+    if (filtered.length !== current.length) {
+      localStorage.setItem(TRANSFER_HIGHLIGHT_IDS_KEY, JSON.stringify(filtered));
+      window.dispatchEvent(new CustomEvent(TRANSFER_HIGHLIGHTS_UPDATED_EVENT));
+    }
+  } catch {
+    // Ignore storage quota errors safely.
+  }
+}
+
+export function useTransferHighlightIds(): Set<string> {
+  const [ids, setIds] = useState<Set<string>>(() => new Set(readTransferHighlightIds()));
+
+  useEffect(() => {
+    const refresh = () => setIds(new Set(readTransferHighlightIds()));
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === TRANSFER_HIGHLIGHT_IDS_KEY) {
+        refresh();
+      }
+    };
+    window.addEventListener(TRANSFER_HIGHLIGHTS_UPDATED_EVENT, refresh);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(TRANSFER_HIGHLIGHTS_UPDATED_EVENT, refresh);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
+  return ids;
+}
 
 export function getSystemFolderKind(
   folder: Pick<LibraryFolder, "id" | "system"> | null | undefined,
@@ -206,6 +269,7 @@ export function migrateCardsFromTransferToTransferred(cardIds: string[]): number
 
     if (movedCount > 0) {
       localStorage.setItem(LIBRARY_FOLDERS_KEY, JSON.stringify(next));
+      pruneTransferHighlightIds(moveSet);
       window.dispatchEvent(new CustomEvent(LIBRARY_FOLDERS_UPDATED_EVENT, { detail: {} }));
     }
     return movedCount;
@@ -280,6 +344,7 @@ export function pruneCardIdsFromLibraryFolders(cardIds: Set<string>): void {
       localStorage.setItem(LIBRARY_FOLDERS_KEY, JSON.stringify(next));
       window.dispatchEvent(new CustomEvent(LIBRARY_FOLDERS_UPDATED_EVENT, { detail: {} }));
     }
+    pruneTransferHighlightIds(cardIds);
   } catch {
     // Ignore storage write errors safely without clearing existing data.
   }

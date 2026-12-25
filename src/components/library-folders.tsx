@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Folder as FolderIcon,
   FolderPlus,
+  HardDrive,
   ImagePlus,
   Lock,
   MoreHorizontal,
@@ -27,6 +28,7 @@ import {
   getSystemFolderKind,
   isSystemLibraryFolder,
   readLibraryFoldersWithSystem,
+  useTransferHighlightIds,
 } from "@/lib/vault/library-folder-refs";
 import { useCulledBlobUrl, useMediaInView } from "@/lib/vault/media-culling";
 import { allCards, useVault } from "@/lib/vault/store";
@@ -109,9 +111,11 @@ function buildBreadcrumb(folders: LibraryFolder[], folderId: string | null): Lib
 export function LibraryFoldersView({
   renderThumb,
   renderCreateCard,
+  onOpenDrive,
 }: {
   renderThumb: (item: VaultItem) => ReactNode;
   renderCreateCard: (props: { onClose: () => void; onCreated: (cardId: string) => void }) => ReactNode;
+  onOpenDrive?: () => void;
 }) {
   const datasets = useVault((s) => s.datasets);
   const grid = useVault((s) => !!s.layouts.library);
@@ -120,6 +124,7 @@ export function LibraryFoldersView({
   const toggleSelected = useVault((s) => s.toggleSelected);
   const setScreen = useVault((s) => s.setScreen);
   const toast = useVault((s) => s.toast);
+  const highlightedIds = useTransferHighlightIds();
 
   const [folders, setFolders] = useState<LibraryFolder[]>(() => readLibraryFolders());
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(() => {
@@ -411,10 +416,22 @@ export function LibraryFoldersView({
 
       {/* System folder helper banner when viewing Transfer to Drive, Transferred to Drive, or Restored */}
       {activeSystemKind === "drive-transfer" ? (
-        <div className="mb-4 flex items-center gap-2 rounded-xl border border-[#0a84ff]/30 bg-[#0a84ff]/10 px-3 py-2 text-xs text-[#9ecbff]">
-          <UploadCloud className="size-3.5 shrink-0 text-[#409cff]" />
-          <span>Cards here automatically move to Transferred to Drive after a Google Drive backup.</span>
-        </div>
+        (() => {
+          const highlightedCount = folderCards.reduce(
+            (sum, card) => sum + (highlightedIds.has(card.id) ? 1 : 0),
+            0,
+          );
+          return (
+            <div className="mb-4 flex items-center gap-2 rounded-xl border border-[#38bdf8]/35 bg-[#0ea5e9]/12 px-3 py-2 text-xs text-[#bae6fd]">
+              <UploadCloud className="size-3.5 shrink-0 text-[#38bdf8]" />
+              <span>
+                {highlightedCount > 0
+                  ? `${highlightedCount} highlighted card${highlightedCount === 1 ? "" : "s"} ready for export. Tap Drive below to export highlighted or all cards.`
+                  : "Cards here automatically move to Transferred to Drive after a Google Drive backup."}
+              </span>
+            </div>
+          );
+        })()
       ) : activeSystemKind === "transferred-to-drive" ? (
         <div className="mb-4 flex items-center gap-2 rounded-xl border border-[#30d158]/25 bg-[#30d158]/10 px-3 py-2 text-xs text-[#98e6ad]">
           <CheckCircle2 className="size-3.5 shrink-0 text-[#30d158]" />
@@ -722,24 +739,54 @@ export function LibraryFoldersView({
 
       {/* Cards placed inside the open folder */}
       {folderCards.length > 0 ? (
-        <div className={grid ? "board is-grid mt-0!" : "mt-0"}>
-          {folderCards.map((item) => {
-            const isSelected = selected.includes(item.id);
-            return (
-              <button
-                key={item.id}
-                type="button"
-                data-card-id={item.id}
-                onClick={() => (selectMode ? toggleSelected(item.id) : setScreen({ name: "card", id: item.id }))}
-                {...depthHandlers}
-                className={`row card-depth relative w-full${isSelected ? " bg-surface ring-2 ring-inset ring-[#0a84ff]/80" : ""}${selectMode && !grid ? " is-select-list" : ""}`}
-              >
-                {renderThumb(item)}
-                {selectMode ? <SelectCheckbox checked={isSelected} grid={grid} /> : null}
-              </button>
-            );
-          })}
-        </div>
+        (() => {
+          const isTransferFolder = activeSystemKind === "drive-transfer";
+          const hasAnyHighlighted =
+            isTransferFolder && folderCards.some((card) => highlightedIds.has(card.id));
+          return (
+            <div className={grid ? "board is-grid mt-0!" : "mt-0"}>
+              {folderCards.map((item) => {
+                const isSelected = selected.includes(item.id);
+                const isHighlighted = isTransferFolder && highlightedIds.has(item.id);
+                const isIgnoredDim = hasAnyHighlighted && !isHighlighted && !isSelected;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-card-id={item.id}
+                    onClick={() => (selectMode ? toggleSelected(item.id) : setScreen({ name: "card", id: item.id }))}
+                    {...depthHandlers}
+                    className={`row card-depth relative w-full transition-all${
+                      isSelected
+                        ? " bg-surface ring-2 ring-inset ring-[#0a84ff]/80"
+                        : isHighlighted
+                          ? grid
+                            ? " bg-[#142530]! ring-2 ring-[#38bdf8] shadow-[0_0_0_1px_rgba(56,189,248,0.6),0_0_24px_rgba(14,165,233,0.45)] brightness-110"
+                            : " bg-[#0ea5e9]/15! ring-2 ring-inset ring-[#38bdf8]/90 brightness-110"
+                          : isIgnoredDim
+                            ? " opacity-55 hover:opacity-85"
+                            : ""
+                    }${selectMode && !grid ? " is-select-list" : ""}`}
+                  >
+                    {renderThumb(item)}
+                    {isHighlighted && !selectMode ? (
+                      <span
+                        title="Highlighted for Google Drive export"
+                        className={`pointer-events-none absolute z-10 inline-flex items-center gap-1 rounded-md border border-[#7dd3fc]/80 bg-[#0284c7]/92 px-1.5 py-0.5 text-[9.5px] font-bold tracking-wider text-white uppercase shadow-[0_2px_10px_rgba(14,165,233,0.6)] backdrop-blur-xs ${
+                          grid ? "top-2.5 right-2.5" : "top-1/2 right-2.5 -translate-y-1/2"
+                        }`}
+                      >
+                        <UploadCloud className="size-2.5 shrink-0" />
+                        <span>Export</span>
+                      </span>
+                    ) : null}
+                    {selectMode ? <SelectCheckbox checked={isSelected} grid={grid} /> : null}
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })()
       ) : null}
 
       {/* Empty state inside an opened folder */}
@@ -805,6 +852,16 @@ export function LibraryFoldersView({
                 <Plus className="size-3.5 shrink-0 text-[#409cff]" />
                 <span>Add cards</span>
               </button>
+              {activeSystemKind === "drive-transfer" && onOpenDrive ? (
+                <button
+                  type="button"
+                  onClick={onOpenDrive}
+                  className="inline-flex h-9 items-center gap-1.5 bg-[#0ea5e9]/18 px-3 text-[11.5px] font-semibold whitespace-nowrap text-[#7dd3fc] transition-colors hover:bg-[#0ea5e9]/28 active:bg-[#0ea5e9]/36 sm:px-3.5 sm:text-xs"
+                >
+                  <HardDrive className="size-3.5 shrink-0 text-[#38bdf8]" />
+                  <span>Drive</span>
+                </button>
+              ) : null}
             </div>,
             document.body,
           )

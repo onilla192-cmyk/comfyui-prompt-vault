@@ -222,6 +222,7 @@ export function buildExportPlan({
   activeMode,
   activeFolderId,
   customSelection,
+  onlyCardIds,
   datasets,
   libraryFolders,
   presets,
@@ -231,6 +232,7 @@ export function buildExportPlan({
   activeMode: ExportActiveMode;
   activeFolderId: string | null;
   customSelection?: CustomBackupSelection;
+  onlyCardIds?: string[];
   datasets: Dataset[];
   libraryFolders: LibraryFolder[];
   presets: Preset[];
@@ -348,29 +350,42 @@ export function buildExportPlan({
     const subtree = collectSubtreeFolders(libraryFolders, activeFolderId);
     if (subtree.length > 0) {
       const folderPath = buildFolderPath(libraryFolders, activeFolderId);
+      const allowedSet = onlyCardIds ? new Set(onlyCardIds) : null;
       const cardIdSet = new Set<string>();
       for (const folder of subtree) {
-        for (const cardId of folder.cardIds) cardIdSet.add(cardId);
+        for (const cardId of folder.cardIds) {
+          if (!allowedSet || allowedSet.has(cardId)) cardIdSet.add(cardId);
+        }
       }
+      const scopedSubtree = allowedSet
+        ? subtree.map((folder) => ({
+            ...folder,
+            cardIds: folder.cardIds.filter((cardId) => cardIdSet.has(cardId)),
+          }))
+        : subtree;
       const matchedCards = cardsAll.filter((item) => cardIdSet.has(item.id));
-      const rootFolder = subtree[0];
+      const rootFolder = scopedSubtree[0];
+      const isSubset = Boolean(allowedSet);
       return {
         scopeType: "library-folder",
-        label: rootFolder.name,
-        subtitle:
-          subtree.length > 1
+        label: isSubset ? `${rootFolder.name} (Highlighted)` : rootFolder.name,
+        subtitle: isSubset
+          ? `Only the ${matchedCards.length} highlighted card${matchedCards.length === 1 ? "" : "s"} in this folder (other cards ignored).`
+          : subtree.length > 1
             ? `Active folder, ${subtree.length - 1} nested subfolder${subtree.length - 1 === 1 ? "" : "s"}, and all cards inside (Presets excluded).`
             : "Active folder, thumbnail, and all cards inside (Presets excluded).",
         folderId: rootFolder.id,
         folderPath,
         datasets: filterDatasetsByCardIds(datasets, new Set(matchedCards.map((item) => item.id))),
         cards: matchedCards,
-        libraryFolders: subtree,
+        libraryFolders: scopedSubtree,
         presets: [],
         presetFolders: [],
-        blobKeys: collectBlobKeysForContent(matchedCards, subtree),
+        blobKeys: collectBlobKeysForContent(matchedCards, scopedSubtree),
         includeAllIndexedDbBlobs: false,
-        filename: `prompt-vault-folder-${slugifyName(rootFolder.name)}-${stamp}.json`,
+        filename: isSubset
+          ? `prompt-vault-folder-${slugifyName(rootFolder.name)}-highlighted-${stamp}.json`
+          : `prompt-vault-folder-${slugifyName(rootFolder.name)}-${stamp}.json`,
       };
     }
   }

@@ -17,7 +17,9 @@ import {
   SYSTEM_TRANSFER_FOLDER_ID,
   getSystemFolderKind,
   isSystemLibraryFolder,
+  pruneTransferHighlightIds,
   readLibraryFoldersWithSystem,
+  setTransferHighlightIds,
 } from "@/lib/vault/library-folder-refs";
 import { allCards, useVault } from "@/lib/vault/store";
 import { LIBRARY_FOLDERS_KEY, type LibraryFolder } from "@/lib/vault/types";
@@ -47,7 +49,11 @@ function buildIndentedFolders(folders: LibraryFolder[]): Array<{ folder: Library
   return result;
 }
 
-function moveCardsToLibraryFolder(cardIds: string[], targetFolderId: string | null): string | null {
+function moveCardsToLibraryFolder(
+  cardIds: string[],
+  targetFolderId: string | null,
+  eventDetail: Record<string, unknown> = {},
+): string | null {
   const idSet = new Set(cardIds);
   const current = readLibraryFoldersWithSystem();
   let targetName: string | null = null;
@@ -60,7 +66,7 @@ function moveCardsToLibraryFolder(cardIds: string[], targetFolderId: string | nu
     return withoutMoved.length === folder.cardIds.length ? folder : { ...folder, cardIds: withoutMoved };
   });
   localStorage.setItem(LIBRARY_FOLDERS_KEY, JSON.stringify(next));
-  window.dispatchEvent(new CustomEvent(LIBRARY_FOLDERS_UPDATED_EVENT, { detail: {} }));
+  window.dispatchEvent(new CustomEvent(LIBRARY_FOLDERS_UPDATED_EVENT, { detail: eventDetail }));
   return targetName;
 }
 
@@ -154,6 +160,7 @@ function LibraryCommandModal({
   const datasets = useVault((s) => s.datasets);
   const setCardsFavorite = useVault((s) => s.setCardsFavorite);
   const deleteCards = useVault((s) => s.deleteCards);
+  const setScreen = useVault((s) => s.setScreen);
   const toast = useVault((s) => s.toast);
 
   const [step, setStep] = useState<CommandStep>("actions");
@@ -186,6 +193,9 @@ function LibraryCommandModal({
   function handleMove(targetFolderId: string | null) {
     try {
       const targetName = moveCardsToLibraryFolder(selectedIds, targetFolderId);
+      if (targetFolderId !== SYSTEM_TRANSFER_FOLDER_ID) {
+        pruneTransferHighlightIds(new Set(selectedIds));
+      }
       const label = count === 1 ? "1 card" : `${count} cards`;
       if (targetFolderId && targetName) {
         toast(`Moved ${label} to "${targetName}".`);
@@ -195,6 +205,21 @@ function LibraryCommandModal({
       onDone();
     } catch {
       toast("Could not move the selected cards.", true);
+    }
+  }
+
+  function handleGoogleDriveExport() {
+    try {
+      setTransferHighlightIds(selectedIds);
+      moveCardsToLibraryFolder(selectedIds, SYSTEM_TRANSFER_FOLDER_ID, {
+        openFolderId: SYSTEM_TRANSFER_FOLDER_ID,
+      });
+      setScreen({ name: "blank" });
+      const label = count === 1 ? "1 card" : `${count} cards`;
+      toast(`Moved ${label} to Transfer to Drive and highlighted for export.`);
+      onDone();
+    } catch {
+      toast("Could not prepare cards for Google Drive export.", true);
     }
   }
 
@@ -289,6 +314,14 @@ function LibraryCommandModal({
             >
               <FolderInput className="size-4 shrink-0 text-[#409cff]" />
               <span>Move cards</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleGoogleDriveExport}
+              className="flex min-h-[46px] w-full items-center gap-3 px-4 text-left text-[13.5px] font-semibold text-[#7dd3fc] transition-colors hover:bg-[#0ea5e9]/12 active:bg-[#0ea5e9]/20"
+            >
+              <UploadCloud className="size-4 shrink-0 text-[#38bdf8]" />
+              <span>Google Drive Export</span>
             </button>
             <button
               type="button"

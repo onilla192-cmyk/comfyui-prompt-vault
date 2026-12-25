@@ -49,6 +49,7 @@ import {
   SYSTEM_TRANSFER_FOLDER_ID,
   SYSTEM_TRANSFERRED_FOLDER_NAME,
   migrateCardsFromTransferToTransferred,
+  useTransferHighlightIds,
 } from "@/lib/vault/library-folder-refs";
 import { allCards, useVault } from "@/lib/vault/store";
 import type { Folder, Preset } from "@/lib/vault/types";
@@ -234,6 +235,7 @@ export function GoogleDriveBackupDialog({
   const [dbPresetFolders, setDbPresetFolders] = useState<Folder[] | null>(null);
 
   const [libraryFolders, setLibraryFolders] = useState(() => readLibraryFoldersSafe());
+  const highlightedIds = useTransferHighlightIds();
 
   useEffect(() => {
     const sync = () => setLibraryFolders(readLibraryFoldersSafe());
@@ -249,6 +251,32 @@ export function GoogleDriveBackupDialog({
     modeChoice === "current" &&
     activeMode === "blank" &&
     activeFolderId === SYSTEM_TRANSFER_FOLDER_ID;
+
+  const { transferCardCount, highlightedTransferIds } = useMemo(() => {
+    const transferFolder = libraryFolders.find((f) => f.id === SYSTEM_TRANSFER_FOLDER_ID);
+    if (!transferFolder) return { transferCardCount: 0, highlightedTransferIds: [] as string[] };
+    const existingIds = new Set(allCards(datasets).map((card) => card.id));
+    const validIds = transferFolder.cardIds.filter((id) => existingIds.has(id));
+    const highlighted = validIds.filter((id) => highlightedIds.has(id));
+    return { transferCardCount: validIds.length, highlightedTransferIds: highlighted };
+  }, [libraryFolders, datasets, highlightedIds]);
+
+  const [transferExportScope, setTransferExportScope] = useState<"highlighted" | "all">(() =>
+    highlightedTransferIds.length > 0 ? "highlighted" : "all",
+  );
+
+  useEffect(() => {
+    if (highlightedTransferIds.length === 0 && transferExportScope === "highlighted") {
+      setTransferExportScope("all");
+    }
+  }, [highlightedTransferIds.length, transferExportScope]);
+
+  const effectiveOnlyCardIds =
+    isActiveTransferExport &&
+    transferExportScope === "highlighted" &&
+    highlightedTransferIds.length > 0
+      ? highlightedTransferIds
+      : undefined;
 
   const needsFullPresetsMeta =
     modeChoice === "full" || (modeChoice === "custom" && customSelection.presets);
@@ -282,6 +310,7 @@ export function GoogleDriveBackupDialog({
         activeMode,
         activeFolderId,
         customSelection,
+        onlyCardIds: effectiveOnlyCardIds,
         datasets,
         libraryFolders,
         presets: effectivePresets,
@@ -292,6 +321,7 @@ export function GoogleDriveBackupDialog({
       activeMode,
       activeFolderId,
       customSelection,
+      effectiveOnlyCardIds,
       datasets,
       libraryFolders,
       effectivePresets,
@@ -740,6 +770,40 @@ export function GoogleDriveBackupDialog({
                   ) : null}
                 </div>
               </div>
+
+              {isActiveTransferExport && transferCardCount > 0 ? (
+                <div className="space-y-2 rounded-xl border border-[#38bdf8]/35 bg-[#0ea5e9]/10 p-3">
+                  <p className="text-[11px] font-semibold tracking-[0.08em] text-[#7dd3fc] uppercase">
+                    Transfer folder export choice
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-white/[0.08] bg-[#16181d] p-1">
+                    <button
+                      type="button"
+                      disabled={Boolean(busyId) || highlightedTransferIds.length === 0}
+                      onClick={() => setTransferExportScope("highlighted")}
+                      className={`min-h-[34px] rounded-md px-2 text-[11.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                        transferExportScope === "highlighted" && highlightedTransferIds.length > 0
+                          ? "bg-[#0ea5e9] text-white shadow-sm"
+                          : "text-[#98989f] hover:bg-white/[0.06] hover:text-[#f5f5f7]"
+                      }`}
+                    >
+                      Highlighted ({highlightedTransferIds.length})
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyId)}
+                      onClick={() => setTransferExportScope("all")}
+                      className={`min-h-[34px] rounded-md px-2 text-[11.5px] font-semibold transition-colors disabled:opacity-40 ${
+                        transferExportScope === "all" || highlightedTransferIds.length === 0
+                          ? "bg-[#0a84ff] text-white shadow-sm"
+                          : "text-[#98989f] hover:bg-white/[0.06] hover:text-[#f5f5f7]"
+                      }`}
+                    >
+                      All in folder ({transferCardCount})
+                    </button>
+                  </div>
+                </div>
+              ) : null}
 
               {isActiveTransferExport && plan.cards.length > 0 ? (
                 <div className="rounded-xl border border-[#30d158]/35 bg-[#30d158]/10 px-3.5 py-2.5 text-xs leading-relaxed text-[#a6f4b8]">

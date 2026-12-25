@@ -326,7 +326,11 @@ export function VaultApp() {
             setDrawerOpen={setMenu}
             actions={workspaceActions}
           >
-            <Library slideDir={slideDir} hidePresetsHeader={true} />
+            <Library
+              slideDir={slideDir}
+              hidePresetsHeader={true}
+              onOpenDrive={() => workspaceActions.onOpenDrive("backup")}
+            />
           </DesktopShell>
         ) : (
           <>
@@ -335,7 +339,10 @@ export function VaultApp() {
                 screen.name === "presets" ? "overflow-y-hidden" : "overflow-y-auto"
               }`}
             >
-              <Library slideDir={slideDir} />
+              <Library
+                slideDir={slideDir}
+                onOpenDrive={() => workspaceActions.onOpenDrive("backup")}
+              />
             </div>
             {dockMode ? (
               <VaultDock
@@ -407,9 +414,11 @@ export function VaultApp() {
 function Library({
   slideDir,
   hidePresetsHeader = false,
+  onOpenDrive,
 }: {
   slideDir: "prev" | "next" | null;
   hidePresetsHeader?: boolean;
+  onOpenDrive?: () => void;
 }) {
   const screen = useVault((s) => s.screen);
   const setScreen = useVault((s) => s.setScreen);
@@ -459,6 +468,7 @@ function Library({
               renderCreateCard={({ onClose, onCreated }) => (
                 <CreateCard onClose={onClose} onCreated={onCreated} />
               )}
+              onOpenDrive={onOpenDrive}
             />
           ) : (
             <VaultGrid favoritesOnly={mode === "favorites"} />
