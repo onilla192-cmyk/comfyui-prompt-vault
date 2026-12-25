@@ -135,10 +135,51 @@ export async function uploadDriveBackup(
   };
 }
 
-export async function downloadDriveBackup(accessToken: string, fileId: string): Promise<string> {
+export async function renameDriveBackup(
+  accessToken: string,
+  fileId: string,
+  newName: string,
+): Promise<DriveBackupFile> {
+  const fields = encodeURIComponent("id,name,size,modifiedTime,createdTime,description");
+  const url = `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?fields=${fields}`;
+  const res = await fetch(url, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json; charset=UTF-8",
+    },
+    body: JSON.stringify({ name: newName }),
+  });
+  if (!res.ok) {
+    throw parseDriveError(res.status, await res.text());
+  }
+  const file = (await res.json()) as {
+    id: string;
+    name: string;
+    size?: string | number;
+    modifiedTime?: string;
+    createdTime?: string;
+    description?: string;
+  };
+  return {
+    id: file.id,
+    name: file.name,
+    size: typeof file.size === "string" ? Number(file.size) || 0 : Number(file.size) || 0,
+    modifiedTime: file.modifiedTime || file.createdTime || new Date().toISOString(),
+    ...(file.createdTime ? { createdTime: file.createdTime } : {}),
+    ...(file.description ? { description: file.description } : {}),
+  };
+}
+
+export async function downloadDriveBackup(
+  accessToken: string,
+  fileId: string,
+  options?: { signal?: AbortSignal },
+): Promise<string> {
   const url = `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?alt=media`;
   const res = await fetch(url, {
     headers: { Authorization: `Bearer ${accessToken}` },
+    ...(options?.signal ? { signal: options.signal } : {}),
   });
   if (!res.ok) {
     throw parseDriveError(res.status, await res.text());

@@ -40,11 +40,13 @@ import {
   type ExportActiveMode,
   type ExportModeChoice,
 } from "@/lib/vault/export-plan";
+import { normalizeVaultExportPayload } from "@/lib/vault/backup-format";
 import {
   DriveAuthError,
   deleteDriveBackup,
   downloadDriveBackup,
   listDriveBackups,
+  renameDriveBackup,
   uploadDriveBackup,
   type DriveBackupFile,
 } from "@/lib/vault/google-drive";
@@ -78,6 +80,66 @@ function sanitizeFilenameBase(raw: string, ext: string): string {
 function buildFinalFilename(rawBase: string, ext: string, fallbackBase: string): string {
   const safeBase = sanitizeFilenameBase(rawBase, ext) || fallbackBase;
   return `${safeBase}${ext}`;
+}
+
+type RestorePreviewCard = {
+  id: string;
+  name: string;
+  isVideo: boolean;
+  blob: Blob | null;
+  loraCount: number;
+};
+
+type RestorePreviewState =
+  | { status: "loading" }
+  | { status: "ready"; cards: RestorePreviewCard[] }
+  | { status: "error"; error: string };
+
+function dataUrlToImageBlob(dataUrl: string, fallbackMime: string): Blob | null {
+  if (!dataUrl.startsWith("data:")) return null;
+  const commaIdx = dataUrl.indexOf(",");
+  if (commaIdx === -1) return null;
+  const header = dataUrl.slice(5, commaIdx);
+  const body = dataUrl.slice(commaIdx + 1);
+  const isBase64 = /;base64$/i.test(header);
+  const rawMime = header.replace(/;base64$/i, "").trim() || fallbackMime;
+  if (!rawMime.toLowerCase().startsWith("image/")) return null;
+  try {
+    if (isBase64) {
+      const binary = atob(body);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return new Blob([bytes], { type: rawMime });
+    }
+    return new Blob([decodeURIComponent(body)], { type: rawMime });
+  } catch {
+    return null;
+  }
+}
+
+function extractRestorePreviewCards(rawJson: string): RestorePreviewCard[] {
+  const parsed: unknown = JSON.parse(rawJson);
+  const payload = normalizeVaultExportPayload(parsed);
+  const cards: RestorePreviewCard[] = [];
+  for (const page of payload.datasets) {
+    for (const card of page.items) {
+      const media = card.images[0];
+      const isVideo = isVideoMime(media?.mimeType);
+      const key = isVideo ? media?.posterKey : media?.cacheKey;
+      const entry = key ? payload.blobs[key] : undefined;
+      const blob = entry ? dataUrlToImageBlob(entry.dataUrl, entry.mimeType) : null;
+      cards.push({
+        id: card.id,
+        name: card.name,
+        isVideo,
+        blob,
+        loraCount: card.loras?.length ?? 0,
+      });
+    }
+  }
+  return cards;
 }
 
 export type DriveDialogTab = "backup" | "restore";
@@ -253,6 +315,19 @@ export function GoogleDriveBackupDialog({
   const [exportPromptBase, setExportPromptBase] = useState("");
   const exportPromptInputRef = useRef<HTMLInputElement>(null);
 
+  // Restore tab media viewer (downloads & holds thumbnail Blobs only while open).
+  const [restoreMediaEnabled, setRestoreMediaEnabled] = useState(false);
+  const [openRestoreMediaIds, setOpenRestoreMediaIds] = useState<Record<string, true>>({});
+  const [hiddenRestoreMediaIds, setHiddenRestoreMediaIds] = useState<Record<string, true>>({});
+  const [restoreMediaCache, setRestoreMediaCache] = useState<Record<string, RestorePreviewState>>({});
+  const restoreMediaControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const restoreMediaRequestedRef = useRef<Set<string>>(new Set());
+
+  // Restore tab inline rename for existing Drive exports.
+  const [renamingFileId, setRenamingFileId] = useState<string | null>(null);
+  const [renameDraftBase, setRenameDraftBase] = useState("");
+  const renameInputRef = useRef<HTMLInputElement>(null);
+
   // Smart backup scope state (defaults to active page, excluding Presets!)
   const [modeChoice, setModeChoice] = useState<ExportModeChoice>("current");
   const [customSelection, setCustomSelection] = useState<CustomBackupSelection>(() => ({
@@ -426,13 +501,58 @@ export function GoogleDriveBackupDialog({
     setCustomFilenameBase(null);
   }, [modeChoice, transferExportScope]);
 
-  // Unload exported media thumbnails whenever switching away from Back up tab.
+  const unloadSingleRestoreMedia = useCallback((fileId: string) => {
+    restoreMediaRequestedRef.current.delete(fileId);
+    const controller = restoreMediaControllersRef.current.get(fileId);
+    if (controller) {
+      controller.abort();
+      restoreMediaControllersRef.current.delete(fileId);
+    }
+    setRestoreMediaCache((prev) => {
+      if (!(fileId in prev)) return prev;
+      const next = { ...prev };
+      delete next[fileId];
+      return next;
+    });
+  }, []);
+
+  const clearAllRestoreMedia = useCallback(() => {
+    restoreMediaRequestedRef.current.clear();
+    for (const controller of restoreMediaControllersRef.current.values()) {
+      controller.abort();
+    }
+    restoreMediaControllersRef.current.clear();
+    setRestoreMediaEnabled(false);
+    setOpenRestoreMediaIds((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+    setHiddenRestoreMediaIds((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+    setRestoreMediaCache((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+  }, []);
+
+  // Ensure any in-flight restore media requests are aborted if dialog unmounts.
+  useEffect(() => {
+    const controllers = restoreMediaControllersRef.current;
+    const requested = restoreMediaRequestedRef.current;
+    return () => {
+      requested.clear();
+      for (const controller of controllers.values()) {
+        controller.abort();
+      }
+      controllers.clear();
+    };
+  }, []);
+
+  // Unload exported media thumbnails whenever switching tabs.
   useEffect(() => {
     if (tab !== "backup") {
       setShowMediaViewer(false);
       setExportPromptOpen(false);
     }
-  }, [tab]);
+    if (tab !== "restore") {
+      clearAllRestoreMedia();
+      setRenamingFileId(null);
+      setRenameDraftBase("");
+    }
+  }, [tab, clearAllRestoreMedia]);
 
   // Focus and select filename prompt input when opened.
   useEffect(() => {
@@ -444,24 +564,176 @@ export function GoogleDriveBackupDialog({
     return () => window.clearTimeout(id);
   }, [exportPromptOpen]);
 
+  // Focus and select inline rename input for existing exports.
+  useEffect(() => {
+    if (!renamingFileId) return;
+    const id = window.setTimeout(() => {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [renamingFileId]);
+
   const handleCloseDialog = useCallback(() => {
     setShowMediaViewer(false);
     setExportPromptOpen(false);
+    setRenamingFileId(null);
+    setRenameDraftBase("");
+    clearAllRestoreMedia();
     onClose();
-  }, [onClose]);
+  }, [onClose, clearAllRestoreMedia]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !busyId) {
-        if (exportPromptOpen) setExportPromptOpen(false);
-        else if (confirmDelete) setConfirmDelete(null);
-        else if (confirmOverwrite) setConfirmOverwrite(null);
-        else handleCloseDialog();
+        if (renamingFileId) {
+          setRenamingFileId(null);
+          setRenameDraftBase("");
+        } else if (exportPromptOpen) {
+          setExportPromptOpen(false);
+        } else if (confirmDelete) {
+          setConfirmDelete(null);
+        } else if (confirmOverwrite) {
+          setConfirmOverwrite(null);
+        } else {
+          handleCloseDialog();
+        }
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [busyId, exportPromptOpen, confirmDelete, confirmOverwrite, handleCloseDialog]);
+  }, [busyId, renamingFileId, exportPromptOpen, confirmDelete, confirmOverwrite, handleCloseDialog]);
+
+  const ensureRestoreMediaLoaded = useCallback(
+    async (fileId: string, options?: { retry?: boolean }) => {
+      if (!token) return;
+      if (!options?.retry && restoreMediaRequestedRef.current.has(fileId)) return;
+      restoreMediaRequestedRef.current.add(fileId);
+      setRestoreMediaCache((prev) => ({ ...prev, [fileId]: { status: "loading" } }));
+
+      const existing = restoreMediaControllersRef.current.get(fileId);
+      if (existing) {
+        existing.abort();
+      }
+      const controller = new AbortController();
+      restoreMediaControllersRef.current.set(fileId, controller);
+      try {
+        const rawText = await downloadDriveBackup(token, fileId, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        const cards = extractRestorePreviewCards(rawText);
+        if (controller.signal.aborted) return;
+        restoreMediaControllersRef.current.delete(fileId);
+        setRestoreMediaCache((prev) => ({
+          ...prev,
+          [fileId]: { status: "ready", cards },
+        }));
+      } catch (reason) {
+        restoreMediaControllersRef.current.delete(fileId);
+        if (controller.signal.aborted) return;
+        if (reason instanceof DriveAuthError) {
+          clearCachedDriveAccessToken();
+          setToken(null);
+          clearAllRestoreMedia();
+          setError(reason.message);
+          return;
+        }
+        const msg = reason instanceof Error ? reason.message : "Could not load media preview.";
+        setRestoreMediaCache((prev) => ({
+          ...prev,
+          [fileId]: { status: "error", error: msg },
+        }));
+      }
+    },
+    [token, clearAllRestoreMedia],
+  );
+
+  const toggleAllRestoreMedia = useCallback(() => {
+    if (restoreMediaEnabled) {
+      clearAllRestoreMedia();
+    } else {
+      setHiddenRestoreMediaIds({});
+      setOpenRestoreMediaIds({});
+      setRestoreMediaEnabled(true);
+    }
+  }, [restoreMediaEnabled, clearAllRestoreMedia]);
+
+  const toggleSingleRestoreMedia = useCallback(
+    (fileId: string) => {
+      if (restoreMediaEnabled) {
+        const isCurrentlyHidden = Boolean(hiddenRestoreMediaIds[fileId]);
+        if (isCurrentlyHidden) {
+          setHiddenRestoreMediaIds((prev) => {
+            const next = { ...prev };
+            delete next[fileId];
+            return next;
+          });
+        } else {
+          setHiddenRestoreMediaIds((prev) => ({ ...prev, [fileId]: true }));
+          unloadSingleRestoreMedia(fileId);
+        }
+        return;
+      }
+
+      const isCurrentlyOpen = Boolean(openRestoreMediaIds[fileId]);
+      if (isCurrentlyOpen) {
+        setOpenRestoreMediaIds((prev) => {
+          const next = { ...prev };
+          delete next[fileId];
+          return next;
+        });
+        unloadSingleRestoreMedia(fileId);
+      } else {
+        setOpenRestoreMediaIds((prev) => ({ ...prev, [fileId]: true }));
+      }
+    },
+    [restoreMediaEnabled, hiddenRestoreMediaIds, openRestoreMediaIds, unloadSingleRestoreMedia],
+  );
+
+  const startRenameFile = useCallback((file: DriveBackupFile) => {
+    setError("");
+    setConfirmDelete(null);
+    setConfirmOverwrite(null);
+    setRenamingFileId(file.id);
+    setRenameDraftBase(splitFilenameExt(file.name).base);
+  }, []);
+
+  const cancelRenameFile = useCallback(() => {
+    setRenamingFileId(null);
+    setRenameDraftBase("");
+  }, []);
+
+  async function handleRenameBackup(target: DriveBackupFile) {
+    if (!token || busyId) return;
+    const { base: currentBase, ext } = splitFilenameExt(target.name);
+    const cleaned = sanitizeFilenameBase(renameDraftBase, ext);
+    if (!cleaned) return;
+    const finalName = buildFinalFilename(cleaned, ext, currentBase);
+    if (finalName === target.name) {
+      cancelRenameFile();
+      return;
+    }
+
+    setBusyId(target.id);
+    setBusyLabel("Renaming…");
+    setError("");
+    try {
+      const updated = await renameDriveBackup(token, target.id, finalName);
+      setFiles((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      cancelRenameFile();
+      toast(`Renamed to "${updated.name}".`);
+    } catch (reason) {
+      if (reason instanceof DriveAuthError) {
+        clearCachedDriveAccessToken();
+        setToken(null);
+      }
+      const msg = reason instanceof Error ? reason.message : "Rename failed.";
+      setError(msg);
+      toast(msg, true);
+    } finally {
+      setBusyId(null);
+      setBusyLabel("");
+    }
+  }
 
   async function handleConnect() {
     setLoading(true);
@@ -553,6 +825,7 @@ export function GoogleDriveBackupDialog({
           (a, b) => new Date(b.modifiedTime).getTime() - new Date(a.modifiedTime).getTime(),
         ),
       );
+      unloadSingleRestoreMedia(updated.id);
       if (isActiveTransferExport && plan.cards.length > 0) {
         const moved = migrateCardsFromTransferToTransferred(plan.cards.map((card) => card.id));
         setLibraryFolders(readLibraryFoldersSafe());
@@ -611,6 +884,8 @@ export function GoogleDriveBackupDialog({
     setError("");
     try {
       await deleteDriveBackup(token, target.id);
+      unloadSingleRestoreMedia(target.id);
+      if (renamingFileId === target.id) cancelRenameFile();
       setFiles((prev) => prev.filter((item) => item.id !== target.id));
       toast(`Deleted "${target.name}" from Google Drive.`);
     } catch (reason) {
@@ -1048,6 +1323,36 @@ export function GoogleDriveBackupDialog({
                 <span>Skip cards and folders that already exist when restoring</span>
               </label>
 
+              {/* Media viewer toggle for existing exports */}
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#19191b] px-3 py-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-[#f5f5f7]">Exported media</p>
+                  <p className="text-[11px] text-[#8e8e93]">
+                    {restoreMediaEnabled
+                      ? "Thumbnails load only while in view"
+                      : "Culled until toggled on"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-pressed={restoreMediaEnabled}
+                  disabled={files.length === 0}
+                  onClick={toggleAllRestoreMedia}
+                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors disabled:opacity-40 ${
+                    restoreMediaEnabled
+                      ? "border-[#0a84ff]/50 bg-[#0a84ff]/20 text-[#8ec8ff]"
+                      : "border-white/[0.12] bg-white/[0.05] text-[#e5e5ea] hover:bg-white/[0.1]"
+                  }`}
+                >
+                  {restoreMediaEnabled ? (
+                    <EyeOff className="size-3.5 shrink-0" />
+                  ) : (
+                    <Eye className="size-3.5 shrink-0" />
+                  )}
+                  <span>{restoreMediaEnabled ? "Hide media" : "Media viewer"}</span>
+                </button>
+              </div>
+
               {loading && files.length === 0 ? (
                 <div className="space-y-2">
                   {[0, 1].map((slot) => (
@@ -1068,26 +1373,97 @@ export function GoogleDriveBackupDialog({
                 <div className="space-y-2">
                   {files.map((file) => {
                     const rowBusy = busyId === file.id;
+                    const isRenaming = renamingFileId === file.id;
+                    const { ext: fileExt } = splitFilenameExt(file.name);
+                    const mediaVisible = restoreMediaEnabled
+                      ? !hiddenRestoreMediaIds[file.id]
+                      : Boolean(openRestoreMediaIds[file.id]);
                     return (
                       <div
                         key={file.id}
                         className="rounded-xl border border-white/[0.09] bg-[#19191b] p-3"
                       >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-[13px] font-semibold text-[#f5f5f7]">
-                              {file.name}
-                            </p>
-                            <p className="mt-0.5 text-[11px] tabular-nums text-[#8e8e93]">
-                              {formatDriveDate(file.modifiedTime)} · {formatExportBytes(file.size)}
-                            </p>
-                            {file.description ? (
-                              <p className="mt-1 truncate text-[11px] text-[#70b8ff]">
-                                {file.description}
+                        {isRenaming ? (
+                          <form
+                            onSubmit={(event: FormEvent) => {
+                              event.preventDefault();
+                              void handleRenameBackup(file);
+                            }}
+                            className="space-y-2"
+                          >
+                            <div className="flex items-center overflow-hidden rounded-lg border border-[#0a84ff]/70 bg-[#141416]">
+                              <input
+                                ref={renameInputRef}
+                                type="text"
+                                disabled={Boolean(busyId)}
+                                value={renameDraftBase}
+                                onChange={(event) => setRenameDraftBase(event.target.value)}
+                                aria-label={`Rename ${file.name} without extension`}
+                                className="h-8 min-w-0 flex-1 bg-transparent px-2.5 font-mono text-xs text-[#f5f5f7] placeholder:text-[#6e6e73] focus:outline-none disabled:opacity-50"
+                              />
+                              <span
+                                title="File extension cannot be changed"
+                                className="flex h-8 shrink-0 items-center border-l border-white/[0.1] bg-white/[0.06] px-2 font-mono text-[11px] font-semibold text-[#8e8e93] select-none"
+                              >
+                                {fileExt}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                disabled={Boolean(busyId)}
+                                onClick={cancelRenameFile}
+                                className="inline-flex h-7 items-center rounded-lg border border-white/[0.12] bg-[#2c2c2e] px-2.5 text-[11px] font-medium text-[#e5e5ea] hover:bg-[#38383a] disabled:opacity-45"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="submit"
+                                disabled={Boolean(busyId) || !sanitizeFilenameBase(renameDraftBase, fileExt)}
+                                className="inline-flex h-7 items-center rounded-lg border border-[#0a84ff] bg-[#0a84ff] px-2.5 text-[11px] font-semibold text-white hover:bg-[#2994ff] disabled:opacity-45"
+                              >
+                                {rowBusy ? busyLabel || "Saving…" : "Save"}
+                              </button>
+                            </div>
+                          </form>
+                        ) : (
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-[13px] font-semibold text-[#f5f5f7]">
+                                {file.name}
                               </p>
-                            ) : null}
+                              <p className="mt-0.5 text-[11px] tabular-nums text-[#8e8e93]">
+                                {formatDriveDate(file.modifiedTime)} · {formatExportBytes(file.size)}
+                              </p>
+                              {file.description ? (
+                                <p className="mt-1 truncate text-[11px] text-[#70b8ff]">
+                                  {file.description}
+                                </p>
+                              ) : null}
+                            </div>
+                            <button
+                              type="button"
+                              disabled={Boolean(busyId)}
+                              aria-label={`Rename ${file.name}`}
+                              title="Rename file (extension locked)"
+                              onClick={() => startRenameFile(file)}
+                              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-white/[0.1] bg-white/[0.04] px-2 text-[11px] font-medium text-[#d1d1d6] transition-colors hover:bg-white/[0.1] hover:text-white disabled:opacity-40"
+                            >
+                              <Pencil className="size-3 shrink-0" />
+                              <span>Rename</span>
+                            </button>
                           </div>
-                        </div>
+                        )}
+
+                        {mediaVisible ? (
+                          <RestoreBackupMediaPanel
+                            fileId={file.id}
+                            active={mediaVisible}
+                            state={restoreMediaCache[file.id]}
+                            onEnsureLoaded={ensureRestoreMediaLoaded}
+                          />
+                        ) : null}
+
                         <div className="mt-2.5 flex items-center gap-1.5">
                           <button
                             type="button"
@@ -1097,6 +1473,24 @@ export function GoogleDriveBackupDialog({
                           >
                             <Download className="size-3.5" />
                             <span>{rowBusy ? busyLabel || "Working…" : "Restore"}</span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-pressed={mediaVisible}
+                            aria-label={`${mediaVisible ? "Hide" : "Show"} media for ${file.name}`}
+                            title={mediaVisible ? "Hide & unload media" : "View exported thumbnails"}
+                            onClick={() => toggleSingleRestoreMedia(file.id)}
+                            className={`grid size-8 shrink-0 place-items-center rounded-lg border transition-colors ${
+                              mediaVisible
+                                ? "border-[#0a84ff]/50 bg-[#0a84ff]/20 text-[#8ec8ff]"
+                                : "border-white/[0.12] bg-white/[0.05] text-[#e5e5ea] hover:bg-white/[0.1]"
+                            }`}
+                          >
+                            {mediaVisible ? (
+                              <EyeOff className="size-3.5" />
+                            ) : (
+                              <Eye className="size-3.5" />
+                            )}
                           </button>
                           <button
                             type="button"
@@ -1326,6 +1720,112 @@ function DriveCardThumbnail({ card, active }: { card: VaultItem; active: boolean
         <ImageIcon className="size-4" aria-hidden="true" />
       )}
       {isVideo && url ? (
+        <span className="absolute right-0.5 bottom-0.5 grid size-3.5 place-items-center rounded bg-black/75 text-white">
+          <Film className="size-2.5" aria-hidden="true" />
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function RestoreBackupMediaPanel({
+  fileId,
+  active,
+  state,
+  onEnsureLoaded,
+}: {
+  fileId: string;
+  active: boolean;
+  state: RestorePreviewState | undefined;
+  onEnsureLoaded: (fileId: string, options?: { retry?: boolean }) => Promise<void>;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const inView = useMediaInView(ref, { enabled: active });
+
+  useEffect(() => {
+    if (!active || !inView || state) return;
+    void onEnsureLoaded(fileId);
+  }, [active, inView, state, fileId, onEnsureLoaded]);
+
+  return (
+    <div
+      ref={ref}
+      className="mt-2.5 overflow-hidden rounded-lg border border-white/[0.08] bg-[#141416]"
+    >
+      {!state || state.status === "loading" ? (
+        <div className="flex min-h-[44px] items-center gap-2 px-3 py-2 text-[11px] text-[#8e8e93]">
+          <RefreshCw className="size-3.5 shrink-0 animate-spin text-[#70b8ff]" />
+          <span>{inView ? "Loading media thumbnails…" : "Waiting to scroll into view…"}</span>
+        </div>
+      ) : state.status === "error" ? (
+        <div className="flex items-center justify-between gap-2 px-3 py-2 text-[11px] text-[#ff857e]">
+          <span className="truncate">{state.error}</span>
+          <button
+            type="button"
+            onClick={() => void onEnsureLoaded(fileId, { retry: true })}
+            className="shrink-0 rounded border border-white/[0.12] bg-white/[0.06] px-2 py-0.5 text-[10.5px] font-medium text-[#f5f5f7] hover:bg-white/[0.12]"
+          >
+            Retry
+          </button>
+        </div>
+      ) : state.cards.length === 0 ? (
+        <p className="px-3 py-2 text-[11px] text-[#8e8e93]">No cards in this export.</p>
+      ) : (
+        <div className="max-h-52 divide-y divide-white/[0.06] overflow-y-auto overscroll-contain">
+          {state.cards.map((card, index) => (
+            <div key={`${card.id}-${index}`} className="flex items-center gap-2.5 px-2.5 py-2 text-xs">
+              <RestoreCardThumbnail card={card} active={active} />
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-medium text-[#e5e5ea]">{card.name}</p>
+                <p className="text-[10.5px] text-[#8e8e93]">
+                  {card.isVideo
+                    ? card.blob
+                      ? "Video poster"
+                      : "Video (no poster)"
+                    : card.blob
+                      ? "Image"
+                      : "No media"}
+                  {card.loraCount > 0 ? ` · ${card.loraCount} LoRA${card.loraCount === 1 ? "" : "s"}` : ""}
+                </p>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RestoreCardThumbnail({ card, active }: { card: RestorePreviewCard; active: boolean }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const inView = useMediaInView(ref, { enabled: active && Boolean(card.blob) });
+  const [url, setUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!active || !inView || !card.blob) {
+      setUrl(null);
+      return;
+    }
+    const objectUrl = URL.createObjectURL(card.blob);
+    setUrl(objectUrl);
+    return () => {
+      URL.revokeObjectURL(objectUrl);
+    };
+  }, [active, inView, card.blob]);
+
+  return (
+    <span
+      ref={ref}
+      className="relative grid size-10 shrink-0 place-items-center overflow-hidden rounded-lg border border-white/[0.1] bg-[#19191b] text-[#6e6e73]"
+    >
+      {url ? (
+        <img src={url} alt="" decoding="async" className="h-full w-full object-cover" />
+      ) : card.isVideo ? (
+        <Film className="size-4" aria-hidden="true" />
+      ) : (
+        <ImageIcon className="size-4" aria-hidden="true" />
+      )}
+      {card.isVideo && url ? (
         <span className="absolute right-0.5 bottom-0.5 grid size-3.5 place-items-center rounded bg-black/75 text-white">
           <Film className="size-2.5" aria-hidden="true" />
         </span>
