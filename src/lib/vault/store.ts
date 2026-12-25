@@ -27,7 +27,14 @@ import {
   writeDatasets,
 } from "./db";
 import { isVaultExportPayload, normalizeVaultExportPayload } from "./backup-format";
-import { pruneCardIdsFromLibraryFolders } from "./library-folder-refs";
+import {
+  LIBRARY_FOLDERS_UPDATED_EVENT,
+  SYSTEM_RESTORED_FOLDER_ID,
+  SYSTEM_RESTORED_FOLDER_NAME,
+  isSystemLibraryFolder,
+  normalizeLibraryFoldersList,
+  pruneCardIdsFromLibraryFolders,
+} from "./library-folder-refs";
 import { normalizeLoras } from "./lora-models";
 import {
   LIBRARY_FOLDERS_KEY,
@@ -87,7 +94,10 @@ type State = {
   toggleSelected: (id: string) => void;
   setSelected: (ids: string[]) => void;
   importFile: (file: File, options: { useImages: boolean; usePrompts: boolean; skipDuplicates: boolean }) => Promise<string>;
-  importBackup: (file: File, options: { skipExisting: boolean }) => Promise<string>;
+  importBackup: (
+    file: File,
+    options: { skipExisting: boolean; routeRestoredCardsToRestoredFolder?: boolean },
+  ) => Promise<string>;
   addCard: (prompt: string, file: File | null) => Promise<string>;
   updateCardTitle: (id: string, name: string) => void;
   updateCardPrompt: (id: string, prompt: string) => void;
@@ -233,6 +243,7 @@ export const useVault = create<State>((set, get) => ({
   importBackup: async (file, options) => {
     const payload = normalizeVaultExportPayload(JSON.parse(await file.text()));
     const skipExisting = options.skipExisting;
+    const routeToRestored = Boolean(options.routeRestoredCardsToRestoredFolder);
 
     // 1. Restore blobs into IndexedDB preserving exact keys
     const blobKeyMap = new Map<string, string>();
@@ -261,6 +272,7 @@ export const useVault = create<State>((set, get) => ({
     const existingDatasets = get().datasets.map((page) => ({ ...page, items: [...page.items] }));
     const existingCardIds = new Set(existingDatasets.flatMap((page) => page.items.map((item) => item.id)));
     const cardIdMap = new Map<string, string>();
+    const restoredCardIds: string[] = [];
     let restoredCards = 0;
     let skippedCards = 0;
 
@@ -300,6 +312,7 @@ export const useVault = create<State>((set, get) => ({
           existingDatasets.push(targetPage);
         }
         targetPage.items.push(nextItem);
+        restoredCardIds.push(nextItemId);
         restoredCards += 1;
       }
     }
@@ -308,27 +321,27 @@ export const useVault = create<State>((set, get) => ({
       writeDatasets(existingDatasets);
     }
 
-    // 3. Merge Library folders (preserving hierarchy & thumbnails)
+    // 3. Merge Library folders (preserving hierarchy & thumbnails + system folders)
     let existingLibraryFolders: LibraryFolder[] = [];
     try {
       const rawFolders = localStorage.getItem(LIBRARY_FOLDERS_KEY);
       if (rawFolders) {
-        const parsed = JSON.parse(rawFolders) as unknown;
-        if (Array.isArray(parsed)) {
-          existingLibraryFolders = parsed.filter(
-            (entry): entry is LibraryFolder => Boolean(entry && typeof entry === "object" && typeof (entry as LibraryFolder).id === "string"),
-          );
-        }
+        existingLibraryFolders = normalizeLibraryFoldersList(JSON.parse(rawFolders) as unknown, {
+          ensureSystem: true,
+        });
+      } else {
+        existingLibraryFolders = normalizeLibraryFoldersList([], { ensureSystem: true });
       }
     } catch {
-      existingLibraryFolders = [];
+      existingLibraryFolders = normalizeLibraryFoldersList([], { ensureSystem: true });
     }
 
     const existingFolderById = new Map(existingLibraryFolders.map((folder) => [folder.id, folder]));
     const folderIdMap = new Map<string, string>();
-    const importedFolderIdSet = new Set(payload.libraryFolders.map((f) => f.id));
+    const importedUserFolders = payload.libraryFolders.filter((f) => !isSystemLibraryFolder(f));
+    const importedFolderIdSet = new Set(importedUserFolders.map((f) => f.id));
 
-    for (const srcFolder of payload.libraryFolders) {
+    for (const srcFolder of importedUserFolders) {
       if (existingFolderById.has(srcFolder.id) && skipExisting) {
         folderIdMap.set(srcFolder.id, srcFolder.id);
       } else {
@@ -347,10 +360,17 @@ export const useVault = create<State>((set, get) => ({
 
     let restoredFolders = 0;
     let skippedFolders = 0;
+    const restoredCardIdSet = new Set(restoredCardIds);
 
-    for (const srcFolder of payload.libraryFolders) {
+    for (const srcFolder of importedUserFolders) {
       const mappedId = folderIdMap.get(srcFolder.id)!;
-      const mappedCardIds = Array.from(new Set(srcFolder.cardIds.map((id) => cardIdMap.get(id) ?? id)));
+      const mappedCardIds = Array.from(
+        new Set(
+          srcFolder.cardIds
+            .map((id) => cardIdMap.get(id) ?? id)
+            .filter((id) => !(routeToRestored && restoredCardIdSet.has(id))),
+        ),
+      );
       const mappedThumbKey = srcFolder.thumbnailKey
         ? (blobKeyMap.get(srcFolder.thumbnailKey) ?? srcFolder.thumbnailKey)
         : undefined;
@@ -387,12 +407,33 @@ export const useVault = create<State>((set, get) => ({
       restoredFolders += 1;
     }
 
-    if (payload.libraryFolders.length > 0) {
-      localStorage.setItem(LIBRARY_FOLDERS_KEY, JSON.stringify(nextLibraryFolders));
+    const shouldWriteRestoredCards = routeToRestored && restoredCardIds.length > 0;
+    if (shouldWriteRestoredCards) {
+      const normalized = normalizeLibraryFoldersList(nextLibraryFolders, { ensureSystem: true }).map(
+        (folder) => {
+          if (folder.id === SYSTEM_RESTORED_FOLDER_ID) {
+            return {
+              ...folder,
+              cardIds: Array.from(new Set([...folder.cardIds, ...restoredCardIds])),
+            };
+          }
+          const filtered = folder.cardIds.filter((id) => !restoredCardIdSet.has(id));
+          return filtered.length === folder.cardIds.length ? folder : { ...folder, cardIds: filtered };
+        },
+      );
+      localStorage.setItem(LIBRARY_FOLDERS_KEY, JSON.stringify(normalized));
+      window.dispatchEvent(
+        new CustomEvent(LIBRARY_FOLDERS_UPDATED_EVENT, {
+          detail: { openFolderId: SYSTEM_RESTORED_FOLDER_ID },
+        }),
+      );
+    } else if (importedUserFolders.length > 0) {
+      const normalized = normalizeLibraryFoldersList(nextLibraryFolders, { ensureSystem: true });
+      localStorage.setItem(LIBRARY_FOLDERS_KEY, JSON.stringify(normalized));
       const shouldResetRoot =
         payload.scope?.type === "folder-category" || payload.scope?.type === "library-folder";
       window.dispatchEvent(
-        new CustomEvent("library-folders-updated", {
+        new CustomEvent(LIBRARY_FOLDERS_UPDATED_EVENT, {
           detail: shouldResetRoot ? { openFolderId: null } : {},
         }),
       );
@@ -427,8 +468,9 @@ export const useVault = create<State>((set, get) => ({
       restoredPresets += 1;
     }
 
-    const targetScreen: Screen =
-      payload.scope?.type === "folder-category" || payload.scope?.type === "library-folder"
+    const targetScreen: Screen = shouldWriteRestoredCards
+      ? { name: "blank" }
+      : payload.scope?.type === "folder-category" || payload.scope?.type === "library-folder"
         ? { name: "blank" }
         : payload.scope?.type === "favorites"
           ? { name: "favorites" }
@@ -452,9 +494,10 @@ export const useVault = create<State>((set, get) => ({
     if (restoredPresets > 0) parts.push(`${restoredPresets} preset${restoredPresets === 1 ? "" : "s"}`);
     if (restoredPresetFolders > 0) parts.push(`${restoredPresetFolders} preset dir${restoredPresetFolders === 1 ? "" : "s"}`);
     const skippedTotal = skippedCards + skippedFolders + skippedBlobs;
+    const restoredDest = shouldWriteRestoredCards ? ` into "${SYSTEM_RESTORED_FOLDER_NAME}"` : "";
     const summary =
       parts.length > 0
-        ? `Restored ${parts.join(", ")}${skippedTotal > 0 ? ` (${skippedTotal} already existed)` : ""}.`
+        ? `Restored ${parts.join(", ")}${restoredDest}${skippedTotal > 0 ? ` (${skippedTotal} already existed)` : ""}.`
         : skippedTotal > 0
           ? "Everything in this backup is already in your Library."
           : "Backup imported.";

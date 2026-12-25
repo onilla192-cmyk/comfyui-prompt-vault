@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
+  ArchiveRestore,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -20,6 +21,7 @@ import {
 import { deleteBlobs, newId, putBlob } from "@/lib/vault/db";
 import {
   LIBRARY_FOLDERS_UPDATED_EVENT,
+  SYSTEM_RESTORED_FOLDER_ID,
   SYSTEM_TRANSFER_FOLDER_ID,
   SYSTEM_TRANSFERRED_FOLDER_ID,
   getSystemFolderKind,
@@ -199,7 +201,10 @@ export function LibraryFoldersView({
   const systemFolders = useMemo(() => {
     const transfer = folders.find((folder) => folder.id === SYSTEM_TRANSFER_FOLDER_ID);
     const transferred = folders.find((folder) => folder.id === SYSTEM_TRANSFERRED_FOLDER_ID);
-    return [transfer, transferred].filter((folder): folder is LibraryFolder => Boolean(folder));
+    const restored = folders.find((folder) => folder.id === SYSTEM_RESTORED_FOLDER_ID);
+    return [transfer, transferred, restored].filter((folder): folder is LibraryFolder =>
+      Boolean(folder),
+    );
   }, [folders]);
 
   const childFolders = useMemo(() => {
@@ -404,7 +409,7 @@ export function LibraryFoldersView({
         </div>
       ) : null}
 
-      {/* System folder helper banner when viewing Transfer to Drive or Transferred to Drive */}
+      {/* System folder helper banner when viewing Transfer to Drive, Transferred to Drive, or Restored */}
       {activeSystemKind === "drive-transfer" ? (
         <div className="mb-4 flex items-center gap-2 rounded-xl border border-[#0a84ff]/30 bg-[#0a84ff]/10 px-3 py-2 text-xs text-[#9ecbff]">
           <UploadCloud className="size-3.5 shrink-0 text-[#409cff]" />
@@ -414,6 +419,11 @@ export function LibraryFoldersView({
         <div className="mb-4 flex items-center gap-2 rounded-xl border border-[#30d158]/25 bg-[#30d158]/10 px-3 py-2 text-xs text-[#98e6ad]">
           <CheckCircle2 className="size-3.5 shrink-0 text-[#30d158]" />
           <span>Transferred cards stay here until you move them out to another folder using Select.</span>
+        </div>
+      ) : activeSystemKind === "restored" ? (
+        <div className="mb-4 flex items-center gap-2 rounded-xl border border-[#c084fc]/30 bg-[#c084fc]/10 px-3 py-2 text-xs text-[#e2c6ff]">
+          <ArchiveRestore className="size-3.5 shrink-0 text-[#c084fc]" />
+          <span>Cards restored from Google Drive land here to keep your Main Page clean. Use Select to move them anywhere.</span>
         </div>
       ) : null}
 
@@ -443,11 +453,12 @@ export function LibraryFoldersView({
             {systemFolders.map((folder) => {
               const kind = getSystemFolderKind(folder);
               const isTransferred = kind === "transferred-to-drive";
+              const isRestored = kind === "restored";
               const validCardCount = folder.cardIds.reduce(
                 (sum, id) => sum + (cardsById.has(id) ? 1 : 0),
                 0,
               );
-              const isGreyedOut = isTransferred && validCardCount === 0;
+              const isGreyedOut = (isTransferred || isRestored) && validCardCount === 0;
               const metaText =
                 validCardCount > 0
                   ? `${validCardCount} card${validCardCount === 1 ? "" : "s"}`
@@ -463,7 +474,9 @@ export function LibraryFoldersView({
                             ? "border-white/[0.06] bg-[#1b1b1d] opacity-45 grayscale hover:border-white/[0.12] hover:opacity-60"
                             : isTransferred
                               ? "border-[#30d158]/30 bg-[#1c241f] hover:border-[#30d158]/50"
-                              : "border-[#0a84ff]/30 bg-[#1c222b] hover:border-[#0a84ff]/50"
+                              : isRestored
+                                ? "border-[#c084fc]/35 bg-[#231d2b] hover:border-[#c084fc]/55"
+                                : "border-[#0a84ff]/30 bg-[#1c222b] hover:border-[#0a84ff]/50"
                         }`
                       : `folder-tile-is-list border-b border-white/[0.1] ${
                           isGreyedOut ? "opacity-45 grayscale hover:opacity-60" : ""
@@ -481,7 +494,9 @@ export function LibraryFoldersView({
                         ? "border-white/[0.1] bg-white/[0.04] text-[#8e8e93]"
                         : isTransferred
                           ? "border-[#30d158]/30 bg-[#30d158]/12 text-[#7ae594]"
-                          : "border-[#0a84ff]/30 bg-[#0a84ff]/12 text-[#70b8ff]"
+                          : isRestored
+                            ? "border-[#c084fc]/35 bg-[#c084fc]/14 text-[#d8b4fe]"
+                            : "border-[#0a84ff]/30 bg-[#0a84ff]/12 text-[#70b8ff]"
                     }`}
                   >
                     <Lock className="size-2.5 shrink-0" />
@@ -505,11 +520,15 @@ export function LibraryFoldersView({
                           ? "bg-white/[0.08] text-[#8e8e93]"
                           : isTransferred
                             ? "bg-[#30d158]/18 text-[#5ce07f]"
-                            : "bg-[#0a84ff]/18 text-[#409cff]"
+                            : isRestored
+                              ? "bg-[#c084fc]/20 text-[#d8b4fe]"
+                              : "bg-[#0a84ff]/18 text-[#409cff]"
                       }`}
                     >
                       {isTransferred ? (
                         <CheckCircle2 className={grid ? "size-6" : "size-5"} />
+                      ) : isRestored ? (
+                        <ArchiveRestore className={grid ? "size-6" : "size-5"} />
                       ) : (
                         <UploadCloud className={grid ? "size-6" : "size-5"} />
                       )}
@@ -729,16 +748,20 @@ export function LibraryFoldersView({
           <p className="text-sm font-medium text-[#d1d1d6]">
             {activeSystemKind === "transferred-to-drive"
               ? "No transferred cards yet"
-              : activeSystemKind === "drive-transfer"
-                ? "No cards queued for transfer"
-                : "This folder is empty"}
+              : activeSystemKind === "restored"
+                ? "No restored cards yet"
+                : activeSystemKind === "drive-transfer"
+                  ? "No cards queued for transfer"
+                  : "This folder is empty"}
           </p>
           <p className="mt-1 text-xs text-[#8e8e93]">
             {activeSystemKind === "transferred-to-drive"
               ? "Cards exported to Google Drive from Transfer to Drive will appear here."
-              : activeSystemKind === "drive-transfer"
-                ? "Use the bar below to add cards, then back up to Google Drive while inside this folder."
-                : "Use the bar below to create a card, add a subfolder, or add existing cards."}
+              : activeSystemKind === "restored"
+                ? "Cards restored from Google Drive backups will appear here automatically."
+                : activeSystemKind === "drive-transfer"
+                  ? "Use the bar below to add cards, then back up to Google Drive while inside this folder."
+                  : "Use the bar below to create a card, add a subfolder, or add existing cards."}
           </p>
         </div>
       ) : null}
@@ -746,6 +769,7 @@ export function LibraryFoldersView({
       {/* Unified Floating Action Pill above the footer when inside a folder */}
       {activeFolder &&
       activeSystemKind !== "transferred-to-drive" &&
+      activeSystemKind !== "restored" &&
       !selectMode &&
       !drawerOpen &&
       typeof document !== "undefined"

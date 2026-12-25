@@ -45,6 +45,7 @@ import {
 } from "@/lib/vault/google-drive";
 import {
   LIBRARY_FOLDERS_UPDATED_EVENT,
+  SYSTEM_RESTORED_FOLDER_NAME,
   SYSTEM_TRANSFER_FOLDER_ID,
   SYSTEM_TRANSFERRED_FOLDER_NAME,
   migrateCardsFromTransferToTransferred,
@@ -471,7 +472,7 @@ export function GoogleDriveBackupDialog({
       const text = await downloadDriveBackup(token, target.id);
       setBusyLabel("Restoring data…");
       const file = new File([text], target.name, { type: "application/json" });
-      await importBackup(file, { skipExisting });
+      await importBackup(file, { skipExisting, routeRestoredCardsToRestoredFolder: true });
       onClose();
     } catch (reason) {
       if (reason instanceof DriveAuthError) {
@@ -823,6 +824,12 @@ export function GoogleDriveBackupDialog({
             </>
           ) : (
             <>
+              <p className="rounded-xl border border-[#c084fc]/30 bg-[#c084fc]/10 px-3 py-2 text-xs leading-relaxed text-[#e2c6ff]">
+                Restored cards are automatically placed in the{" "}
+                <strong className="font-semibold text-white">{SYSTEM_RESTORED_FOLDER_NAME}</strong>{" "}
+                system folder to keep your Main Page clean.
+              </p>
+
               <label className="flex items-center gap-2 rounded-xl border border-white/[0.08] bg-[#19191b] px-3 py-2.5 text-xs text-[#d1d1d6]">
                 <input
                   type="checkbox"

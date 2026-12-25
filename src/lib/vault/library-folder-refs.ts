@@ -5,9 +5,11 @@ export const LIBRARY_FOLDERS_UPDATED_EVENT = "library-folders-updated";
 
 export const SYSTEM_TRANSFER_FOLDER_ID = "sys-drive-transfer";
 export const SYSTEM_TRANSFERRED_FOLDER_ID = "sys-transferred-to-drive";
+export const SYSTEM_RESTORED_FOLDER_ID = "sys-restored";
 
 export const SYSTEM_TRANSFER_FOLDER_NAME = "Transfer to Drive";
 export const SYSTEM_TRANSFERRED_FOLDER_NAME = "Transferred to Drive";
+export const SYSTEM_RESTORED_FOLDER_NAME = "Restored";
 
 export function getSystemFolderKind(
   folder: Pick<LibraryFolder, "id" | "system"> | null | undefined,
@@ -18,6 +20,9 @@ export function getSystemFolderKind(
   }
   if (folder.system === "transferred-to-drive" || folder.id === SYSTEM_TRANSFERRED_FOLDER_ID) {
     return "transferred-to-drive";
+  }
+  if (folder.system === "restored" || folder.id === SYSTEM_RESTORED_FOLDER_ID) {
+    return "restored";
   }
   return null;
 }
@@ -39,13 +44,23 @@ function buildSystemFolder(kind: SystemFolderKind, cardIds: string[] = [], creat
       createdAt,
     };
   }
+  if (kind === "transferred-to-drive") {
+    return {
+      id: SYSTEM_TRANSFERRED_FOLDER_ID,
+      name: SYSTEM_TRANSFERRED_FOLDER_NAME,
+      parentId: null,
+      cardIds,
+      system: "transferred-to-drive",
+      createdAt: createdAt || 1,
+    };
+  }
   return {
-    id: SYSTEM_TRANSFERRED_FOLDER_ID,
-    name: SYSTEM_TRANSFERRED_FOLDER_NAME,
+    id: SYSTEM_RESTORED_FOLDER_ID,
+    name: SYSTEM_RESTORED_FOLDER_NAME,
     parentId: null,
     cardIds,
-    system: "transferred-to-drive",
-    createdAt: createdAt || 1,
+    system: "restored",
+    createdAt: createdAt || 2,
   };
 }
 
@@ -58,8 +73,10 @@ export function normalizeLibraryFoldersList(
   const userFolders: LibraryFolder[] = [];
   const transferCardIds = new Set<string>();
   const transferredCardIds = new Set<string>();
+  const restoredCardIds = new Set<string>();
   let transferCreatedAt = 0;
   let transferredCreatedAt = 1;
+  let restoredCreatedAt = 2;
 
   for (const entry of items) {
     if (!entry || typeof entry !== "object") continue;
@@ -73,7 +90,9 @@ export function normalizeLibraryFoldersList(
     const systemKind = getSystemFolderKind({
       id: rawId,
       system:
-        record.system === "drive-transfer" || record.system === "transferred-to-drive"
+        record.system === "drive-transfer" ||
+        record.system === "transferred-to-drive" ||
+        record.system === "restored"
           ? record.system
           : undefined,
     });
@@ -86,6 +105,11 @@ export function normalizeLibraryFoldersList(
     if (systemKind === "transferred-to-drive") {
       for (const id of cardIds) transferredCardIds.add(id);
       if (createdAt < transferredCreatedAt || transferredCreatedAt === 1) transferredCreatedAt = createdAt;
+      continue;
+    }
+    if (systemKind === "restored") {
+      for (const id of cardIds) restoredCardIds.add(id);
+      if (createdAt < restoredCreatedAt || restoredCreatedAt === 2) restoredCreatedAt = createdAt;
       continue;
     }
 
@@ -109,28 +133,44 @@ export function normalizeLibraryFoldersList(
     if (items.some((e) => e && typeof e === "object" && getSystemFolderKind(e as { id: string; system?: SystemFolderKind }) === "transferred-to-drive")) {
       out.push(buildSystemFolder("transferred-to-drive", Array.from(transferredCardIds), transferredCreatedAt));
     }
+    if (items.some((e) => e && typeof e === "object" && getSystemFolderKind(e as { id: string; system?: SystemFolderKind }) === "restored")) {
+      out.push(buildSystemFolder("restored", Array.from(restoredCardIds), restoredCreatedAt));
+    }
     return [...out, ...userFolders];
   }
 
   return [
     buildSystemFolder("drive-transfer", Array.from(transferCardIds), transferCreatedAt),
     buildSystemFolder("transferred-to-drive", Array.from(transferredCardIds), transferredCreatedAt),
+    buildSystemFolder("restored", Array.from(restoredCardIds), restoredCreatedAt),
     ...userFolders,
   ];
 }
 
 export function readLibraryFoldersWithSystem(): LibraryFolder[] {
   if (typeof window === "undefined") {
-    return [buildSystemFolder("drive-transfer"), buildSystemFolder("transferred-to-drive")];
+    return [
+      buildSystemFolder("drive-transfer"),
+      buildSystemFolder("transferred-to-drive"),
+      buildSystemFolder("restored"),
+    ];
   }
   try {
     const raw = localStorage.getItem(LIBRARY_FOLDERS_KEY);
     if (!raw) {
-      return [buildSystemFolder("drive-transfer"), buildSystemFolder("transferred-to-drive")];
+      return [
+        buildSystemFolder("drive-transfer"),
+        buildSystemFolder("transferred-to-drive"),
+        buildSystemFolder("restored"),
+      ];
     }
     return normalizeLibraryFoldersList(JSON.parse(raw) as unknown, { ensureSystem: true });
   } catch {
-    return [buildSystemFolder("drive-transfer"), buildSystemFolder("transferred-to-drive")];
+    return [
+      buildSystemFolder("drive-transfer"),
+      buildSystemFolder("transferred-to-drive"),
+      buildSystemFolder("restored"),
+    ];
   }
 }
 
