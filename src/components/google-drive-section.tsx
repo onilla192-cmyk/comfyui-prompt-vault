@@ -1,13 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   Check,
   Database,
   Download,
+  Eye,
+  EyeOff,
+  Film,
   Folder as FolderIcon,
   HardDrive,
   Image as ImageIcon,
   Layers,
+  Pencil,
   RefreshCw,
   Star,
   Trash2,
@@ -23,7 +27,8 @@ import {
   getAuthErrorCode,
   getCachedDriveAccessToken,
 } from "@/lib/firebase";
-import { loadFolders, loadPresets } from "@/lib/vault/db";
+import { isVideoMime, loadFolders, loadPresets } from "@/lib/vault/db";
+import { useCulledBlobUrl, useMediaInView } from "@/lib/vault/media-culling";
 import {
   buildExportPlan,
   buildVaultExportPayload,
@@ -52,7 +57,28 @@ import {
   useTransferHighlightIds,
 } from "@/lib/vault/library-folder-refs";
 import { allCards, useVault } from "@/lib/vault/store";
-import type { Folder, Preset } from "@/lib/vault/types";
+import type { Folder, Preset, VaultItem } from "@/lib/vault/types";
+
+function splitFilenameExt(filename: string): { base: string; ext: string } {
+  const dot = filename.lastIndexOf(".");
+  if (dot <= 0) return { base: filename, ext: ".json" };
+  return { base: filename.slice(0, dot), ext: filename.slice(dot) };
+}
+
+function sanitizeFilenameBase(raw: string, ext: string): string {
+  let cleaned = raw.trim();
+  const lowerExt = ext.toLowerCase();
+  while (lowerExt && cleaned.toLowerCase().endsWith(lowerExt)) {
+    cleaned = cleaned.slice(0, -lowerExt.length).trim();
+  }
+  cleaned = cleaned.replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim();
+  return cleaned;
+}
+
+function buildFinalFilename(rawBase: string, ext: string, fallbackBase: string): string {
+  const safeBase = sanitizeFilenameBase(rawBase, ext) || fallbackBase;
+  return `${safeBase}${ext}`;
+}
 
 export type DriveDialogTab = "backup" | "restore";
 
@@ -221,6 +247,11 @@ export function GoogleDriveBackupDialog({
   const [error, setError] = useState("");
   const [confirmOverwrite, setConfirmOverwrite] = useState<DriveBackupFile | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<DriveBackupFile | null>(null);
+  const [showMediaViewer, setShowMediaViewer] = useState(false);
+  const [customFilenameBase, setCustomFilenameBase] = useState<string | null>(null);
+  const [exportPromptOpen, setExportPromptOpen] = useState(false);
+  const [exportPromptBase, setExportPromptBase] = useState("");
+  const exportPromptInputRef = useRef<HTMLInputElement>(null);
 
   // Smart backup scope state (defaults to active page, excluding Presets!)
   const [modeChoice, setModeChoice] = useState<ExportModeChoice>("current");
@@ -379,17 +410,58 @@ export function GoogleDriveBackupDialog({
     }
   }, [token, tab, loadFiles]);
 
+  const { base: defaultFilenameBase, ext: filenameExt } = useMemo(
+    () => splitFilenameExt(plan.filename),
+    [plan.filename],
+  );
+  const editableFilenameBase = customFilenameBase ?? defaultFilenameBase;
+  const effectiveFilename = buildFinalFilename(
+    editableFilenameBase,
+    filenameExt,
+    defaultFilenameBase,
+  );
+
+  // Reset custom filename when switching backup scope so defaults stay accurate.
+  useEffect(() => {
+    setCustomFilenameBase(null);
+  }, [modeChoice, transferExportScope]);
+
+  // Unload exported media thumbnails whenever switching away from Back up tab.
+  useEffect(() => {
+    if (tab !== "backup") {
+      setShowMediaViewer(false);
+      setExportPromptOpen(false);
+    }
+  }, [tab]);
+
+  // Focus and select filename prompt input when opened.
+  useEffect(() => {
+    if (!exportPromptOpen) return;
+    const id = window.setTimeout(() => {
+      exportPromptInputRef.current?.focus();
+      exportPromptInputRef.current?.select();
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [exportPromptOpen]);
+
+  const handleCloseDialog = useCallback(() => {
+    setShowMediaViewer(false);
+    setExportPromptOpen(false);
+    onClose();
+  }, [onClose]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !busyId) {
-        if (confirmDelete) setConfirmDelete(null);
+        if (exportPromptOpen) setExportPromptOpen(false);
+        else if (confirmDelete) setConfirmDelete(null);
         else if (confirmOverwrite) setConfirmOverwrite(null);
-        else onClose();
+        else handleCloseDialog();
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [busyId, confirmDelete, confirmOverwrite, onClose]);
+  }, [busyId, exportPromptOpen, confirmDelete, confirmOverwrite, handleCloseDialog]);
 
   async function handleConnect() {
     setLoading(true);
@@ -409,8 +481,21 @@ export function GoogleDriveBackupDialog({
     }
   }
 
-  async function handleCreateBackup() {
+  function openExportFilenamePrompt() {
+    if (!token || planIsEmpty || busyId) return;
+    setExportPromptBase(editableFilenameBase);
+    setExportPromptOpen(true);
+  }
+
+  async function handleCreateBackup(chosenBase?: string) {
     if (!token || planIsEmpty) return;
+    const finalFilename = buildFinalFilename(
+      chosenBase ?? editableFilenameBase,
+      filenameExt,
+      defaultFilenameBase,
+    );
+    setCustomFilenameBase(splitFilenameExt(finalFilename).base);
+    setExportPromptOpen(false);
     setBusyId("__new__");
     setError("");
     try {
@@ -419,7 +504,7 @@ export function GoogleDriveBackupDialog({
         onProgress: setBusyLabel,
       });
       setBusyLabel("Uploading to Drive…");
-      const uploaded = await uploadDriveBackup(token, payload, plan.filename, { description });
+      const uploaded = await uploadDriveBackup(token, payload, finalFilename, { description });
       setFiles((prev) => [uploaded, ...prev.filter((item) => item.id !== uploaded.id)]);
       const sizeText = totalBlobBytes > 0 ? ` (${formatExportBytes(totalBlobBytes)} media)` : "";
       if (isActiveTransferExport && plan.cards.length > 0) {
@@ -503,7 +588,7 @@ export function GoogleDriveBackupDialog({
       setBusyLabel("Restoring data…");
       const file = new File([text], target.name, { type: "application/json" });
       await importBackup(file, { skipExisting, routeRestoredCardsToRestoredFolder: true });
-      onClose();
+      handleCloseDialog();
     } catch (reason) {
       if (reason instanceof DriveAuthError) {
         clearCachedDriveAccessToken();
@@ -565,7 +650,7 @@ export function GoogleDriveBackupDialog({
       aria-modal="true"
       aria-labelledby="drive-backup-title"
       onClick={() => {
-        if (!busyId) onClose();
+        if (!busyId) handleCloseDialog();
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
     >
@@ -602,7 +687,7 @@ export function GoogleDriveBackupDialog({
               type="button"
               disabled={Boolean(busyId)}
               aria-label="Close"
-              onClick={onClose}
+              onClick={handleCloseDialog}
               className="grid size-8 place-items-center rounded-lg text-[#98989f] hover:bg-white/[0.08] hover:text-[#f5f5f7] disabled:opacity-40"
             >
               <X className="size-4" />
@@ -843,16 +928,48 @@ export function GoogleDriveBackupDialog({
                 </div>
               ) : null}
 
-              {previewCards.length > 0 ? (
+              {plan.cards.length > 0 ? (
                 <div>
-                  <p className="mb-1.5 px-0.5 text-[11px] font-medium uppercase tracking-[0.1em] text-[#8e8e93]">
-                    Included cards
-                  </p>
-                  <div className="divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/[0.08] bg-[#19191b]">
-                    {previewCards.map((card) => (
-                      <div key={card.id} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
-                        <span className="flex min-w-0 items-center gap-2 font-medium text-[#f5f5f7]">
-                          <Check className="size-3.5 shrink-0 text-[#30d158]" />
+                  <div className="mb-1.5 flex items-center justify-between gap-2 px-0.5">
+                    <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-[#8e8e93]">
+                      Included cards ({plan.cards.length})
+                    </p>
+                    <button
+                      type="button"
+                      aria-pressed={showMediaViewer}
+                      onClick={() => setShowMediaViewer((prev) => !prev)}
+                      className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors ${
+                        showMediaViewer
+                          ? "border-[#0a84ff]/55 bg-[#0a84ff]/20 text-[#70b8ff]"
+                          : "border-white/[0.12] bg-white/[0.05] text-[#c7c7cc] hover:bg-white/[0.1] hover:text-white"
+                      }`}
+                    >
+                      {showMediaViewer ? (
+                        <EyeOff className="size-3 shrink-0" />
+                      ) : (
+                        <Eye className="size-3 shrink-0" />
+                      )}
+                      <span>{showMediaViewer ? "Hide media" : "Media viewer"}</span>
+                    </button>
+                  </div>
+                  <div
+                    className={`divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/[0.08] bg-[#19191b] ${
+                      showMediaViewer ? "max-h-64 overflow-y-auto overscroll-contain" : ""
+                    }`}
+                  >
+                    {(showMediaViewer ? plan.cards : previewCards).map((card) => (
+                      <div
+                        key={card.id}
+                        className={`flex items-center justify-between gap-2.5 px-3 text-xs ${
+                          showMediaViewer ? "py-2" : "py-2"
+                        }`}
+                      >
+                        <span className="flex min-w-0 items-center gap-2.5 font-medium text-[#f5f5f7]">
+                          {showMediaViewer ? (
+                            <DriveCardThumbnail card={card} active={showMediaViewer} />
+                          ) : (
+                            <Check className="size-3.5 shrink-0 text-[#30d158]" />
+                          )}
                           <span className="truncate">{card.name || "Untitled card"}</span>
                         </span>
                         <span className="flex shrink-0 items-center gap-1 tabular-nums text-[#8e8e93]">
@@ -867,7 +984,7 @@ export function GoogleDriveBackupDialog({
                         </span>
                       </div>
                     ))}
-                    {extraCardCount > 0 ? (
+                    {!showMediaViewer && extraCardCount > 0 ? (
                       <p className="px-3 py-2 text-xs text-[#8e8e93]">
                         + {extraCardCount} more card{extraCardCount === 1 ? "" : "s"}
                       </p>
@@ -882,9 +999,37 @@ export function GoogleDriveBackupDialog({
                 </p>
               ) : null}
 
-              <p className="px-0.5 text-[11px] leading-relaxed text-[#8e8e93]">
-                Drive file: <span className="font-mono text-[#c7c7cc]">{plan.filename}</span>
-              </p>
+              {/* Inline editable filename (extension locked) */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="drive-filename-input"
+                  className="flex items-center gap-1.5 px-0.5 text-[11px] font-medium uppercase tracking-[0.1em] text-[#8e8e93]"
+                >
+                  <Pencil className="size-3 shrink-0" />
+                  <span>Drive filename</span>
+                </label>
+                <div className="flex items-center overflow-hidden rounded-xl border border-white/[0.12] bg-[#19191b] focus-within:border-[#0a84ff]">
+                  <input
+                    id="drive-filename-input"
+                    type="text"
+                    disabled={Boolean(busyId)}
+                    value={editableFilenameBase}
+                    onChange={(event) => setCustomFilenameBase(event.target.value)}
+                    placeholder={defaultFilenameBase}
+                    aria-label="Drive export filename without extension"
+                    className="h-9 min-w-0 flex-1 bg-transparent px-3 font-mono text-xs text-[#f5f5f7] placeholder:text-[#6e6e73] focus:outline-none disabled:opacity-50"
+                  />
+                  <span
+                    title="File extension cannot be changed"
+                    className="flex h-9 shrink-0 items-center border-l border-white/[0.08] bg-white/[0.05] px-2.5 font-mono text-xs font-medium text-[#8e8e93] select-none"
+                  >
+                    {filenameExt}
+                  </span>
+                </div>
+                <p className="truncate px-0.5 font-mono text-[10.5px] text-[#6e6e73]">
+                  Saves as: <span className="text-[#a1a1a6]">{effectiveFilename}</span>
+                </p>
+              </div>
             </>
           ) : (
             <>
@@ -987,13 +1132,71 @@ export function GoogleDriveBackupDialog({
           ) : null}
         </div>
 
+        {/* Export Filename Prompt */}
+        {token && tab === "backup" && exportPromptOpen ? (
+          <form
+            onSubmit={(event: FormEvent) => {
+              event.preventDefault();
+              if (!exportPromptBase.trim() || Boolean(busyId)) return;
+              void handleCreateBackup(exportPromptBase);
+            }}
+            className="border-t border-white/[0.12] bg-[#1b1b1e] p-4"
+          >
+            <p className="text-[13px] font-semibold text-[#f5f5f7]">Name your export file</p>
+            <p className="mt-0.5 text-[11.5px] text-[#98989f]">
+              {plan.cards.length} card{plan.cards.length === 1 ? "" : "s"} · {displayBlobCount} media
+              {isActiveTransferExport && plan.cards.length > 0
+                ? ` · auto-moves to "${SYSTEM_TRANSFERRED_FOLDER_NAME}"`
+                : ""}
+            </p>
+            <div className="mt-3 flex items-center overflow-hidden rounded-xl border border-white/[0.14] bg-[#141416] focus-within:border-[#0a84ff]">
+              <input
+                ref={exportPromptInputRef}
+                type="text"
+                value={exportPromptBase}
+                onChange={(event) => setExportPromptBase(event.target.value)}
+                placeholder={defaultFilenameBase}
+                aria-label="Export filename without extension"
+                className="h-10 min-w-0 flex-1 bg-transparent px-3 font-mono text-xs text-[#f5f5f7] placeholder:text-[#6e6e73] focus:outline-none"
+              />
+              <span
+                title="File extension cannot be changed"
+                className="flex h-10 shrink-0 items-center border-l border-white/[0.1] bg-white/[0.06] px-3 font-mono text-xs font-semibold text-[#8e8e93] select-none"
+              >
+                {filenameExt}
+              </span>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setExportPromptOpen(false)}
+                className="h-9 rounded-xl border border-white/[0.12] bg-[#2c2c2e] text-xs font-semibold text-[#f5f5f7] hover:bg-[#38383a]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!exportPromptBase.trim() || Boolean(busyId)}
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#0a84ff] bg-[#0a84ff] text-xs font-semibold text-white hover:bg-[#2994ff] disabled:opacity-45"
+              >
+                <Upload className="size-3.5" />
+                <span>
+                  {isActiveTransferExport && plan.cards.length > 0
+                    ? "Upload & Transfer"
+                    : "Export & Upload"}
+                </span>
+              </button>
+            </div>
+          </form>
+        ) : null}
+
         {/* Footer Action for Back up Tab */}
-        {token && tab === "backup" ? (
+        {token && tab === "backup" && !exportPromptOpen ? (
           <div className="flex shrink-0 items-center justify-end gap-2 border-t border-white/[0.08] px-4 py-3">
             <button
               type="button"
               disabled={Boolean(busyId)}
-              onClick={onClose}
+              onClick={handleCloseDialog}
               className="min-h-[40px] rounded-xl border border-white/[0.12] bg-[#2c2c2e] px-4 text-[13px] font-semibold text-[#f5f5f7] transition-colors hover:bg-[#38383a] disabled:opacity-45"
             >
               Cancel
@@ -1001,7 +1204,7 @@ export function GoogleDriveBackupDialog({
             <button
               type="button"
               disabled={Boolean(busyId) || planIsEmpty}
-              onClick={() => void handleCreateBackup()}
+              onClick={openExportFilenamePrompt}
               className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl border border-[#0a84ff] bg-[#0a84ff] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#2994ff] disabled:opacity-45"
             >
               <Upload className="size-4" />
@@ -1099,6 +1302,35 @@ function DataToggleRow({
       </span>
       <span className="shrink-0 tabular-nums text-[#8e8e93]">{count}</span>
     </label>
+  );
+}
+
+function DriveCardThumbnail({ card, active }: { card: VaultItem; active: boolean }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const media = card.images[0];
+  const isVideo = isVideoMime(media?.mimeType);
+  const key = isVideo ? media?.posterKey : media?.cacheKey;
+  const inView = useMediaInView(ref, { enabled: active && Boolean(key) });
+  const url = useCulledBlobUrl(key, active && inView);
+
+  return (
+    <span
+      ref={ref}
+      className="relative grid size-10 shrink-0 place-items-center overflow-hidden rounded-lg border border-white/[0.1] bg-[#141416] text-[#6e6e73]"
+    >
+      {url ? (
+        <img src={url} alt="" decoding="async" className="h-full w-full object-cover" />
+      ) : isVideo ? (
+        <Film className="size-4" aria-hidden="true" />
+      ) : (
+        <ImageIcon className="size-4" aria-hidden="true" />
+      )}
+      {isVideo && url ? (
+        <span className="absolute right-0.5 bottom-0.5 grid size-3.5 place-items-center rounded bg-black/75 text-white">
+          <Film className="size-2.5" aria-hidden="true" />
+        </span>
+      ) : null}
+    </span>
   );
 }
 
